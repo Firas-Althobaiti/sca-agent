@@ -6,30 +6,22 @@ single-line JSON objects via ``JSONRenderer`` — one object per line, suitable
 for log aggregation.
 
 Call ``configure_logging()`` once at process start, then use ``get_logger()``.
-No ``print`` anywhere in the package (agent contract).
-
-Phase-0 note: the env fallback below is centralized here as a temporary
-stand-in; from the config phase onward it moves to ``sca.config.Settings``
-(the contract forbids other modules reading ``os.environ`` directly).
+No ``print`` anywhere in the package (agent contract). Environment-derived
+values come from ``sca.config.get_settings()`` — per the contract, no module
+reads the process environment directly.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from typing import Any
 
 import structlog
 
+from sca.config import get_settings
+
 __all__ = ["configure_logging", "get_logger"]
-
-_DEFAULT_LEVEL = "INFO"
-
-
-def _env(name: str, default: str) -> str:
-    """Single sanctioned env read (Phase 0 stand-in for sca.config.Settings)."""
-    return os.environ.get(name, default)
 
 
 def configure_logging(
@@ -40,13 +32,14 @@ def configure_logging(
     """Configure structlog + stdlib logging. Idempotent.
 
     Args:
-        level: Log level name (default: ``SCA_LOG_LEVEL`` or ``INFO``).
+        level: Log level name (default: ``Settings.sca_log_level``).
         json_logs: Force JSON (True) or console (False) rendering. When None,
-            JSON is chosen iff ``SCA_ENV=production``.
+            JSON is chosen iff ``Settings.sca_env == "production"``.
     """
+    settings = get_settings()
     if json_logs is None:
-        json_logs = _env("SCA_ENV", "development").strip().lower() == "production"
-    resolved_level = (level or _env("SCA_LOG_LEVEL", _DEFAULT_LEVEL)).upper()
+        json_logs = settings.sca_env.strip().lower() == "production"
+    resolved_level = (level or settings.sca_log_level).upper()
 
     processors: list[Any] = [
         structlog.contextvars.merge_contextvars,

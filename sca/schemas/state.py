@@ -39,6 +39,9 @@ class SCAState(TypedDict, total=False):
     tenant_id: str
     """Tenant / company scope for all backend reads."""
 
+    next_node: NotRequired[str]
+    """Supervisor routing decision (stub value in Phase 1); read by the conditional edge."""
+
     # --- append-only channels (Annotated[list, operator.add]) -------------
     messages: Annotated[list[Any], operator.add]
     """Conversation/trace messages; append-only via ``operator.add``."""

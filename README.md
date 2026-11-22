@@ -61,16 +61,23 @@ sca-agent/
 ├── sca/
 │   ├── __init__.py                  # __version__ = "0.1.0"
 │   ├── logging.py                   # structlog; JSON in production
-│   ├── config.py                    # (later phase) pydantic-settings Settings
+│   ├── config.py                    # Settings (pydantic-settings) + get_settings()
 │   ├── schemas/
 │   │   ├── __init__.py
 │   │   └── state.py                 # SCAState (blueprint §8.3)
-│   ├── backends/                    # (later phase) DataBackend impls (ADR-003)
+│   ├── state/
+│   │   ├── __init__.py
+│   │   └── view_builder.py          # build_reasoning_view (S-4-safe slices)
 │   ├── guardrails/
-│   │   └── rules.py                 # (later phase) C-1 gate rules
+│   │   ├── __init__.py
+│   │   └── rules.py                 # C-1 deterministic gate rules
+│   ├── graphs/
+│   │   ├── __init__.py
+│   │   └── top_level.py             # supervisor + deterministic conditional edges
+│   ├── clients/                     # (later phase) fixture files under sca_fixture_dir
+│   ├── backends/                    # (later phase) DataBackend impls (ADR-003)
 │   ├── nodes/
 │   │   └── execute.py               # (later phase) SI-1: only side-effect call site
-│   ├── graphs/                      # (later phase) supervisor + seven subgraphs
 │   ├── tools/                       # (later phase) tool inventory (blueprint §6)
 │   ├── cli/                         # (later phase) typer app; make demo/eval/seed
 │   └── eval/
