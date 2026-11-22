@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-type-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --extra dev
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format check
+        run: uv run black --check .
+      - name: Type check
+        run: uv run mypy sca/schemas --strict
+      - name: Tests
+        run: uv run pytest -q
+      # TODO(later phases): coverage gate (>=80% on sca/schemas, sca/guardrails,
+      # sca/nodes), ADR presence check, docs build, eval gate against the four
+      # gold datasets, e2e trace comparison (CI-1).
