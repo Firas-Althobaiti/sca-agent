@@ -130,6 +130,7 @@ Implemented in `sca/schemas/state.py` (stdlib-only, per S-3):
 class SCAState(TypedDict, total=False):
     run_id: str
     tenant_id: str
+    next_node: NotRequired[str]  # supervisor routing decision (Phase 1)
     messages: Annotated[list, operator.add]
     disruption_signals: Annotated[list, operator.add]      # S-2
     inventory_df: dict[str, Any]        # split-orient snapshot
@@ -148,7 +149,15 @@ class SCAState(TypedDict, total=False):
 | `disruption_signals` | `operator.add` | S-2; appended by ingest + risk |
 | `pending_actions` | `operator.add` | SI-1: proposals accumulate, never executed here |
 | `reasoning_view` | last-write, `NotRequired` | transient per-node scratch; S-4: never a full DataFrame |
+| `next_node` | last-write, `NotRequired` | supervisor routing decision (Phase 1); read by the conditional edges |
 | all others | last-write | `total=False` ⇒ every node returns partial updates |
+
+### 8.5 Action-selection semantics (added Phase 1 — decision: option B)
+
+`pending_actions` stays plural: it is the frozen Phase 0 public symbol and the
+append-only audit trail (SI-1). Downstream consumers (`hitl_gate`, `execute`)
+select the latest proposal via `pending_actions[-1]`. No Phase 0 symbol was
+renamed. See HANDOFF.md, Phase 1 / Decisions.
 
 ## 9. Observability, evaluation, and operations
 

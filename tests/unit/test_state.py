@@ -11,6 +11,7 @@ from sca.schemas.state import SCAState
 EXPECTED_FIELDS = {
     "run_id",
     "tenant_id",
+    "next_node",
     "messages",
     "disruption_signals",
     "inventory_df",
@@ -59,11 +60,11 @@ def test_reasoning_view_is_transient_not_required() -> None:
 def test_node_partial_update_contract() -> None:
     # C-1: a node returns a dict that merges into state without clobbering others.
     state: SCAState = {"run_id": "r-1", "tenant_id": "t-1"}
-    node_return: dict[str, object] = {
+    update: SCAState = {
         "messages": [{"role": "user", "content": "hi"}],
         "disruption_signals": [{"kind": "port_congestion", "severity": 0.7}],
     }
-    state.update(node_return)  # type: ignore[typeddict-item]
+    state.update(update)
     assert state["run_id"] == "r-1"
     assert state["messages"] == [{"role": "user", "content": "hi"}]
     assert state["disruption_signals"] == [{"kind": "port_congestion", "severity": 0.7}]
