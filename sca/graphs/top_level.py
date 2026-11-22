@@ -10,6 +10,14 @@ without executing the graph (C-1).
 Note: ``SCAState.messages`` keeps its frozen Phase-0 ``operator.add`` reducer
 (blueprint §8.3); stub nodes append plain message dicts. ``add_messages`` is not
 the Phase-0 reducer — see HANDOFF.md Phase 1 / Decisions.
+
+Phase 2 wiring: the seven domain subgraphs (``sca/graphs/subgraphs/``) share
+``SCAState`` and are added directly as nodes — no wrapper state transformation.
+Flow: START -> ingest -> supervisor -> {forced `risk_assessor` leaf |
+normalize -> inventory -> supplier -> logistics -> risk -> plan -> responder}.
+The Phase 1 `ingress` stub is kept as an exported symbol but the entry node is
+now the ingest subgraph, so ``inventory_df``/``inventory_snapshot`` are
+populated before the supervisor's safety-stock check runs.
 """
 
 from __future__ import annotations
@@ -20,6 +28,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
+from sca.graphs.subgraphs import (
+    build_ingest_subgraph,
+    build_inventory_subgraph,
+    build_logistics_subgraph,
+    build_normalize_subgraph,
+    build_plan_subgraph,
+    build_risk_subgraph,
+    build_supplier_subgraph,
+)
 from sca.guardrails.rules import check_safety_stock
 from sca.schemas.state import SCAState
 
@@ -121,26 +138,42 @@ async def responder(state: SCAState) -> NodeUpdate:
 
 
 def build_top_level_graph() -> CompiledStateGraph[SCAState]:
-    """Compile the top-level graph (supervisor + deterministic conditional edges)."""
+    """Compile the top-level graph (Phase 2 wiring).
+
+    ``START -> ingest -> supervisor`` then the Phase 1 deterministic
+    conditional edges: safety-stock violation forces ``risk_assessor`` (leaf);
+    otherwise the pipeline ``normalize -> inventory -> supplier -> logistics
+    -> risk -> plan -> responder`` runs. All subgraphs share ``SCAState`` and
+    are added directly as nodes (no wrapper state transformation).
+    """
     graph = StateGraph(SCAState)
-    graph.add_node("ingress", ingress)
+    graph.add_node("ingest", build_ingest_subgraph())
     graph.add_node("supervisor", supervisor)
-    graph.add_node("risk_assessor", risk_assessor)
-    graph.add_node("inventory_analyst", inventory_analyst)
-    graph.add_node("logistics_planner", logistics_planner)
+    graph.add_node("normalize", build_normalize_subgraph())
+    graph.add_node("inventory", build_inventory_subgraph())
+    graph.add_node("supplier", build_supplier_subgraph())
+    graph.add_node("logistics", build_logistics_subgraph())
+    graph.add_node("risk", build_risk_subgraph())
+    graph.add_node("plan", build_plan_subgraph())
     graph.add_node("responder", responder)
-    graph.add_edge(START, "ingress")
-    graph.add_edge("ingress", "supervisor")
+    graph.add_node("risk_assessor", risk_assessor)  # Phase 1 forced-route leaf
+    graph.add_edge(START, "ingest")
+    graph.add_edge("ingest", "supervisor")
     graph.add_conditional_edges(
         "supervisor",
         route_after_supervisor,
         {
             "risk_assessor": "risk_assessor",
-            "inventory_analyst": "inventory_analyst",
-            "logistics_planner": "logistics_planner",
+            "normalize": "normalize",
             "responder": "responder",
         },
     )
-    for specialist in ("risk_assessor", "inventory_analyst", "logistics_planner", "responder"):
-        graph.add_edge(specialist, END)
+    graph.add_edge("normalize", "inventory")
+    graph.add_edge("inventory", "supplier")
+    graph.add_edge("supplier", "logistics")
+    graph.add_edge("logistics", "risk")
+    graph.add_edge("risk", "plan")
+    graph.add_edge("plan", "responder")
+    graph.add_edge("responder", END)
+    graph.add_edge("risk_assessor", END)
     return graph.compile()

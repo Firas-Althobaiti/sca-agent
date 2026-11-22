@@ -1,0 +1,4 @@
+[
+  {"entity_name": "DELTA METALS", "country": "CN", "matched": true, "score": 0.97, "matched_entity": "Delta Metals Holdings (SDN list entry)", "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"entity_name": "ACME SUPPLIES", "country": "US", "matched": false, "score": 0.05, "matched_entity": null, "fetched_at": "2026-11-22T12:00:00+00:00"}
+]

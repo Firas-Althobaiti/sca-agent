@@ -73,9 +73,29 @@ sca-agent/
 │   │   └── rules.py                 # C-1 deterministic gate rules
 │   ├── graphs/
 │   │   ├── __init__.py
-│   │   └── top_level.py             # supervisor + deterministic conditional edges
-│   ├── clients/                     # (later phase) fixture files under sca_fixture_dir
-│   ├── backends/                    # (later phase) DataBackend impls (ADR-003)
+│   │   ├── top_level.py             # supervisor + deterministic conditional edges
+│   │   └── subgraphs/               # the seven domain subgraphs (blueprint §3)
+│   │       ├── __init__.py
+│   │       ├── ingest.py
+│   │       ├── normalize.py
+│   │       ├── inventory.py
+│   │       ├── supplier.py
+│   │       ├── logistics.py
+│   │       ├── risk.py
+│   │       └── plan.py              # SI-1: proposes only, never executes
+│   ├── clients/                     # DataBackend impls (ADR-003); fixtures below
+│   │   ├── __init__.py              # get_backend() factory
+│   │   ├── base.py                  # DataBackend Protocol (B-1: fetched_at)
+│   │   ├── mock.py                  # fixture-backed MockBackend
+│   │   ├── live.py                  # LiveBackend composing the HTTP clients
+│   │   ├── erp.py / freight.py / sanctions.py
+│   │   └── fixtures/                # JSON fixtures (every record has fetched_at)
+│   │       ├── inventory.json
+│   │       ├── suppliers.json
+│   │       ├── freight_quotes.json
+│   │       ├── risk_signals.json
+│   │       └── sanctions.json
+│   ├── backends/                    # (later phase) alias dir if needed
 │   ├── nodes/
 │   │   └── execute.py               # (later phase) SI-1: only side-effect call site
 │   ├── tools/                       # (later phase) tool inventory (blueprint §6)
@@ -85,7 +105,8 @@ sca-agent/
 │       └── gold/                    # gold datasets (data + docs, not a package)
 │           └── README.md            # curation rules for the four gold datasets
 ├── tests/
-│   └── unit/                        # pytest suites (pytest-asyncio)
+│   ├── unit/                        # pytest unit suites (pytest-asyncio)
+│   └── integration/                 # subgraph + HTTP-boundary (respx) suites
 └── .github/
     └── workflows/
         └── ci.yml

@@ -156,3 +156,106 @@ Working directory `C:\Users\Firas\sca-agent`, Python 3.14.9 (commands verbatim):
   (docstring/comment); no code reads
 - `grep -rn "^import pandas" sca/ --include="*.py"` → no matches (S-3)
 - `grep -rn "type: ignore" sca/ --include="*.py"` → no matches
+
+## Phase 2 — Handoff
+
+### Decisions / mismatch resolution
+
+- The Phase 2 brief's prerequisite assumed `pending_action` (singular, "Phase 1
+  Option A"). The repo's recorded Phase 1 decision is **Option B** (plural
+  `pending_actions`, consumers select `[-1]`), and the brief's own instruction 3
+  forbids renaming Phase 1 symbols. The clarification prompt timed out
+  unanswered, so this phase proceeds with the recorded decision: **`plan.py`
+  appends the proposal to `pending_actions`**; the plan test asserts
+  `pending_actions[-1]` has the six keys. Blueprint §8.5 unchanged.
+- `inventory_snapshot`, `freight_quotes`, `data_freshness`, `risk_level` did not
+  exist in `SCAState`; added as new optional fields (extension, no renames).
+- `Settings` extended with `sca_erp_base_url`, `sca_freight_base_url`,
+  `sca_freight_api_key`, `sca_sanctions_base_url`, `sca_risk_base_url` (all
+  defaulted; only used when `sca_backend="live"`).
+- `TaskType` extended with `"supplier"` (additive; existing literals unchanged).
+- `check_safety_stock` now derives `days_of_cover` from
+  `on_hand/in_transit/committed/daily_demand` when the column is absent
+  (new public helpers `available_units`, `days_of_cover` in `rules.py`).
+- `respx` added to dev deps and installed (0.23.1) for HTTP-boundary tests.
+
+### Fixture set (`sca/clients/fixtures/`, every record carries `fetched_at`)
+
+- `inventory.json` — 8 SKUs across WH-EAST/WH-WEST with
+  `on_hand, in_transit, committed, daily_demand` (5 SKUs under the 21-day
+  safety stock by the formula below).
+- `suppliers.json` — 4 suppliers; Acme Supplies has share 0.55 (> 0.40
+  threshold → concentration violation).
+- `freight_quotes.json` — 3 quotes (SHA→LAX ×2, HAM→NYC) with `eta_days`,
+  `eta_variance_days`.
+- `risk_signals.json` — 3 signals, severities 0.7/0.6/0.4 (score 1.7 → `high`),
+  each with `raw_excerpt`.
+- `sanctions.json` — 2 cases: DELTA METALS/CN positive match (score 0.97),
+  ACME SUPPLIES/US clear.
+
+### `daily_demand` formula (documented in `subgraphs/inventory.py`)
+
+`days_of_cover = (on_hand + in_transit - committed) / daily_demand`;
+under safety stock iff `days_of_cover < settings.sca_safety_stock_days`
+(default 21). `daily_demand` is read from the fixture record.
+
+### Subgraph node names added to `top_level.py`
+
+`ingest, normalize, inventory, supplier, logistics, risk, plan` (each the
+compiled subgraph added directly as a node, sharing `SCAState`), plus the
+Phase 1 nodes `supervisor`, `responder`, `risk_assessor` (forced-route leaf).
+Flow: `START → ingest → supervisor → {risk_assessor | normalize → inventory →
+supplier → logistics → risk → plan → responder → END}`. The Phase 1 `ingress`
+stub remains an exported symbol but is no longer the entry node — the ingest
+subgraph now populates `inventory_df`/`inventory_snapshot` before the
+supervisor's safety-stock check runs.
+
+### (a) Public symbols exported
+
+- `sca.clients`: `DataBackend` (runtime-checkable Protocol, async methods,
+  `fetched_at` on every record per B-1), `MockBackend`, `LiveBackend`,
+  `get_backend(settings)` factory; `sca.clients.erp.ErpClient`,
+  `sca.clients.freight.FreightClient`, `sca.clients.sanctions.SanctionsClient`.
+- `sca.graphs.subgraphs`: `build_{ingest,normalize,inventory,supplier,logistics,risk,plan}_subgraph`
+  + node functions + `ACTION_TYPES`; `normalize.slug`.
+- `sca.guardrails.rules`: + `available_units`, `days_of_cover`.
+- `sca.state.view_builder`: `TaskType` now includes `"supplier"`.
+- `SCAState`: + `inventory_snapshot`, `freight_quotes`, `data_freshness`,
+  `risk_level` (all optional; no renames).
+- Tests: `tests/integration/test_{ingest,inventory,risk,plan}_subgraph.py`,
+  `test_live_adapters.py` (respx at the HTTP boundary).
+
+### (b) Known TODOs / deferred
+
+- `sca/nodes/execute.py`, `sca/tools/`, `sca/cli/`, HITL gate, and the
+  `demo`/`eval`/`seed` Makefile targets remain inactive (later phases).
+- Supervisor is still the fixed stub (`next_node="responder"`); the pipeline
+  branch is exercised by integration tests invoking subgraphs directly.
+- Live risk-signals feed in `LiveBackend.fetch_risk_signals` uses
+  `SCA_RISK_BASE_URL` (no dedicated client class yet); live adapters are only
+  covered with respx-mocked HTTP, not against real APIs.
+- Sanctions positives are recorded verbatim in `messages`; a dedicated
+  structured state field lands with the HITL/plan phases.
+
+### (c) Env vars added
+
+- `SCA_ERP_BASE_URL`, `SCA_FREIGHT_BASE_URL`, `SCA_FREIGHT_API_KEY`,
+  `SCA_SANCTIONS_BASE_URL`, `SCA_RISK_BASE_URL` (all in `.env.example`,
+  read only by `sca.config.Settings`).
+
+### (d) Gate verification
+
+Working directory `C:\Users\Firas\sca-agent`, Python 3.14.9:
+
+- `python3 -m pytest tests/unit tests/integration -q` → `49 passed, 17 warnings in 0.65s` (exit 0)
+- `python3 -m mypy sca --strict` → `Success: no issues found in 27 source files` (exit 0)
+- `python3 -m ruff check .` → `All checks passed!` (exit 0)
+- `python3 -m black --check .` → `39 files would be left unchanged.` (exit 0)
+- `grep -rn "execute_side_effect" sca/graphs/subgraphs/` → no matches (SI-1)
+- `grep -rn "^import pandas" sca/ --include="*.py"` → no matches (S-3)
+- `grep -rn "os.environ" sca/ --include="*.py"` → only `sca/config.py` comments
+- `grep -rn "type: ignore" sca/ --include="*.py"` → no matches
+- Graph smoke: `build_top_level_graph()` nodes =
+  `ingest, inventory, logistics, normalize, plan, responder, risk, risk_assessor, supervisor, supplier`;
+  forced path last message `risk_assessor: stub analysis`; default path last
+  message `responder: summary (stub)`.

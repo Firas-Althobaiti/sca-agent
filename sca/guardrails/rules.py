@@ -14,10 +14,12 @@ from typing import Any, Literal
 
 __all__ = [
     "RiskLevel",
+    "available_units",
     "check_data_staleness",
     "check_safety_stock",
     "check_supplier_concentration",
     "compute_risk_level",
+    "days_of_cover",
     "split_rows",
 ]
 
@@ -40,11 +42,38 @@ def _as_float(value: Any) -> float:
         return 0.0
 
 
-def check_safety_stock(inventory_snapshot: dict[str, Any], safety_days: int) -> bool:
-    """True if any SKU is under safety stock (``days_of_cover < safety_days``)."""
-    return any(
-        _as_float(row.get("days_of_cover")) < safety_days for row in split_rows(inventory_snapshot)
+def available_units(row: dict[str, Any]) -> float:
+    """Sellable units: ``on_hand + in_transit - committed`` (Phase 2 formula)."""
+    return (
+        _as_float(row.get("on_hand"))
+        + _as_float(row.get("in_transit"))
+        - _as_float(row.get("committed"))
     )
+
+
+def days_of_cover(row: dict[str, Any]) -> float:
+    """Days of cover: ``available_units / daily_demand``.
+
+    Uses the precomputed ``days_of_cover`` column when present, otherwise
+    derives it from ``on_hand`` / ``in_transit`` / ``committed`` /
+    ``daily_demand``. Returns ``inf`` when demand is zero (never under stock).
+    """
+    if "days_of_cover" in row:
+        return _as_float(row.get("days_of_cover"))
+    demand = _as_float(row.get("daily_demand"))
+    if demand <= 0:
+        return float("inf")
+    return available_units(row) / demand
+
+
+def check_safety_stock(inventory_snapshot: dict[str, Any], safety_days: int) -> bool:
+    """True if any SKU is under safety stock (``days_of_cover < safety_days``).
+
+    Accepts either a split-orient frame (S-1) or a raw snapshot list wrapped as
+    ``{"columns": [...], "data": [...]}``; raw records are read through
+    :func:`days_of_cover`.
+    """
+    return any(days_of_cover(row) < safety_days for row in split_rows(inventory_snapshot))
 
 
 def check_supplier_concentration(supplier_df: dict[str, Any], threshold: float) -> bool:

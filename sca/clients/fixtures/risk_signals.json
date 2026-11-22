@@ -1,0 +1,5 @@
+[
+  {"signal_id": "SIG-1", "source": "port_watch", "kind": "port_congestion", "severity": 0.7, "affected_regions": ["APAC", "SHA"], "raw_excerpt": "Port of Shanghai yard congestion above seasonal norm.", "fetched_at": "2026-11-22T11:45:00+00:00"},
+  {"signal_id": "SIG-2", "source": "weather_feed", "kind": "weather", "severity": 0.6, "affected_regions": ["GULF", "US-SOUTH"], "raw_excerpt": "Hurricane watch in the Gulf; carrier reroutes expected.", "fetched_at": "2026-11-22T11:50:00+00:00"},
+  {"signal_id": "SIG-3", "source": "labor_feed", "kind": "labor_strike", "severity": 0.4, "affected_regions": ["US-WEST"], "raw_excerpt": "Dockworkers at US West Coast terminals voting on strike.", "fetched_at": "2026-11-22T11:55:00+00:00"}
+]

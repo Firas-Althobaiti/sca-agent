@@ -66,6 +66,19 @@ class SCAState(TypedDict, total=False):
     freight_df: dict[str, Any]
     """Freight/shipment events serialized with ``orient="split"``."""
 
+    # --- raw backend records (Phase 2: written by the ingest subgraph) ------
+    inventory_snapshot: list[dict[str, Any]]
+    """Raw inventory records from the backend (each carries ``fetched_at``, B-1)."""
+
+    freight_quotes: list[dict[str, Any]]
+    """Raw freight quote records from the backend (each carries ``fetched_at``, B-1)."""
+
+    data_freshness: list[dict[str, Any]]
+    """One entry per source: ``{source, fetched_at, sla_met}`` (B-1 freshness ledger)."""
+
+    risk_level: NotRequired[str]
+    """Deterministic risk level written by the risk subgraph (never LLM-chosen)."""
+
     # --- analysis outputs (last-write-wins) --------------------------------
     risk_assessment: dict[str, Any]
     """Scored disruption-risk assessment produced by the risk subgraph."""

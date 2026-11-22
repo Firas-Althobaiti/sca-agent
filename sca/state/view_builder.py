@@ -15,7 +15,14 @@ from sca.schemas.state import SCAState
 
 __all__ = ["TaskType", "build_reasoning_view"]
 
-TaskType = Literal["inventory", "risk", "logistics"]
+TaskType = Literal["inventory", "risk", "logistics", "supplier"]
+
+
+def _as_float_share(row: dict[str, Any]) -> float:
+    try:
+        return float(row.get("share", 0.0))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]:
@@ -24,6 +31,7 @@ def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]
     - ``inventory``: counts plus the *flagged SKUs only* (never the full frame).
     - ``risk``: signal counts by kind, computed risk level, risk assessment.
     - ``logistics``: shipment/delay counts and the lane list from freight data.
+    - ``supplier``: supplier count and the top suppliers by share (Phase 2).
     """
     if task_type == "inventory":
         rows = split_rows(state.get("inventory_df", {}))
@@ -48,6 +56,16 @@ def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]
             "signals_by_kind": by_kind,
             "risk_level": compute_risk_level(signals),
             "risk_assessment": state.get("risk_assessment", {}),
+        }
+    if task_type == "supplier":
+        rows = split_rows(state.get("supplier_df", {}))
+        ranked = sorted(rows, key=lambda r: _as_float_share(r), reverse=True)
+        return {
+            "task_type": task_type,
+            "supplier_count": len(rows),
+            "top_suppliers": [
+                {"supplier": r.get("supplier"), "share": r.get("share")} for r in ranked[:3]
+            ],
         }
     # logistics
     rows = split_rows(state.get("freight_df", {}))

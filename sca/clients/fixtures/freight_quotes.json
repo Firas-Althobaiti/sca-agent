@@ -1,0 +1,5 @@
+[
+  {"quote_id": "Q-1", "origin": "SHA", "destination": "LAX", "carrier": "PacificFreight", "price_usd": 4200.0, "eta_days": 18, "eta_variance_days": 4.5, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"quote_id": "Q-2", "origin": "SHA", "destination": "LAX", "carrier": "BlueOcean", "price_usd": 3800.0, "eta_days": 24, "eta_variance_days": 7.0, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"quote_id": "Q-3", "origin": "HAM", "destination": "NYC", "carrier": "AtlanticCargo", "price_usd": 2900.0, "eta_days": 12, "eta_variance_days": 2.0, "fetched_at": "2026-11-22T12:00:00+00:00"}
+]
