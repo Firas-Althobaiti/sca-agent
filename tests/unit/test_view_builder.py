@@ -8,22 +8,35 @@ from sca.schemas.state import SCAState
 from sca.state.view_builder import build_reasoning_view
 
 STATE: SCAState = {
-    "inventory_df": {
+    "inventory_snapshot": {
         "columns": ["sku", "days_of_cover", "at_risk"],
         "index": [0, 1, 2],
         "data": [["A", 5.0, True], ["B", 50.0, False], ["C", 60.0, False]],
     },
     "supplier_df": {"columns": ["supplier", "share"], "index": [0], "data": [["Acme", 0.55]]},
-    "freight_df": {
-        "columns": ["shipment", "lane", "status"],
-        "index": [0, 1],
-        "data": [["S1", "Shanghai-LA", "delayed"], ["S2", "Rotterdam-AMS", "on_time"]],
-    },
+    "freight_quotes": [
+        {
+            "shipment": "S1",
+            "origin": "SHA",
+            "destination": "LAX",
+            "status": "delayed",
+            "eta_variance_days": 4.0,
+            "fetched_at": "2026-11-23T00:00:00+00:00",
+        },
+        {
+            "shipment": "S2",
+            "origin": "HAM",
+            "destination": "AMS",
+            "status": "on_time",
+            "eta_variance_days": 0.5,
+            "fetched_at": "2026-11-23T00:00:00+00:00",
+        },
+    ],
     "disruption_signals": [
         {"kind": "port_congestion", "severity": 0.7},
         {"kind": "weather", "severity": 0.2},
     ],
-    "risk_assessment": {"score": 0.9},
+    "risk_level": "high",
 }
 
 
@@ -53,7 +66,7 @@ def test_risk_view_shape() -> None:
     assert view["signal_count"] == 2
     assert view["signals_by_kind"] == {"port_congestion": 1, "weather": 1}
     assert view["risk_level"] == "medium"  # score 0.9: >= 0.5, < 1.2
-    assert view["risk_assessment"] == {"score": 0.9}
+    assert view["recorded_risk_level"] == "high"  # as written by the risk subgraph
     _assert_no_full_frame(view)
 
 
@@ -62,7 +75,7 @@ def test_logistics_view_shape() -> None:
     assert view["task_type"] == "logistics"
     assert view["shipment_count"] == 2
     assert view["delayed_count"] == 1
-    assert view["lanes"] == ["Rotterdam-AMS", "Shanghai-LA"]
+    assert view["lanes"] == ["HAM->AMS", "SHA->LAX"]
     _assert_no_full_frame(view)
 
 

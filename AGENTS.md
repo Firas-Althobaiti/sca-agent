@@ -40,3 +40,10 @@ normative architecture lives in `docs/blueprint.md`; decisions live in
 - Branch: `feat/phase-NN-slug`.
 - Do not invent files outside the layout in `README.md`.
 - Do not rename public symbols exported by earlier phases (see `HANDOFF.md`).
+
+## Dependency discipline
+
+Any dependency added during a phase must be recorded in `pyproject.toml`
+under the appropriate extras group (`dev`, `postgres`, `dataframe`, `eval`, `docs`)
+in the same commit that first uses it. Ad-hoc `pip install <pkg>` without a
+corresponding `pyproject.toml` edit is a gate failure.

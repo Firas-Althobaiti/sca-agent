@@ -23,7 +23,9 @@ REQUIRED_KEYS = {
 
 
 async def test_plan_appends_six_key_proposal() -> None:
-    state = await build_ingest_subgraph().ainvoke({"run_id": "it-plan", "tenant_id": "acme"})
+    state = await build_ingest_subgraph().ainvoke(
+        {"thread_id": "it-plan", "user_context": {"tenant_id": "acme"}}
+    )
     state = await build_risk_subgraph().ainvoke(state)
     result = await build_plan_subgraph().ainvoke(state)
     proposal = result["pending_actions"][-1]  # Phase 1 decision B: latest proposal
@@ -41,9 +43,11 @@ async def test_plan_no_action_warranted() -> None:
     state: SCAState = {
         "risk_level": "low",
         "disruption_signals": [],
-        "inventory_snapshot": [
-            {"sku": "SKU-OK", "on_hand": 1000, "in_transit": 0, "committed": 0, "daily_demand": 1}
-        ],
+        "inventory_snapshot": {
+            "columns": ["sku", "on_hand", "in_transit", "committed", "daily_demand"],
+            "index": [0],
+            "data": [["SKU-OK", 1000, 0, 0, 1]],
+        },
         "supplier_df": {
             "columns": ["supplier", "share"],
             "index": [0],

@@ -16,7 +16,7 @@ Phase 2 wiring: the seven domain subgraphs (``sca/graphs/subgraphs/``) share
 Flow: START -> ingest -> supervisor -> {forced `risk_assessor` leaf |
 normalize -> inventory -> supplier -> logistics -> risk -> plan -> responder}.
 The Phase 1 `ingress` stub is kept as an exported symbol but the entry node is
-now the ingest subgraph, so ``inventory_df``/``inventory_snapshot`` are
+now the ingest subgraph, so ``inventory_snapshot`` is
 populated before the supervisor's safety-stock check runs.
 """
 
@@ -56,7 +56,7 @@ NodeUpdate = dict[str, Any]
 # Deterministic mock snapshots (split-orient, S-1). Fixture files under
 # Settings.sca_fixture_dir land with the backend phase; until then ingress
 # fills missing state fields with these.
-MOCK_INVENTORY_DF: dict[str, Any] = {
+MOCK_INVENTORY_SNAPSHOT: dict[str, Any] = {
     "columns": ["sku", "on_hand", "daily_demand", "days_of_cover", "at_risk"],
     "index": [0, 1],
     "data": [
@@ -69,14 +69,26 @@ MOCK_SUPPLIER_DF: dict[str, Any] = {
     "index": [0],
     "data": [["Acme Supplies", 0.55]],  # above the 0.40 concentration threshold
 }
-MOCK_FREIGHT_DF: dict[str, Any] = {
-    "columns": ["shipment", "lane", "status"],
-    "index": [0, 1],
-    "data": [
-        ["S-1", "Shanghai-LA", "delayed"],
-        ["S-2", "Rotterdam-AMS", "on_time"],
-    ],
-}
+MOCK_FREIGHT_QUOTES: list[dict[str, Any]] = [
+    {
+        "shipment": "S-1",
+        "lane": "Shanghai-LA",
+        "origin": "SHA",
+        "destination": "LAX",
+        "status": "delayed",
+        "eta_variance_days": 4.0,
+        "fetched_at": "2026-11-23T00:00:00+00:00",
+    },
+    {
+        "shipment": "S-2",
+        "lane": "Rotterdam-AMS",
+        "origin": "HAM",
+        "destination": "AMS",
+        "status": "on_time",
+        "eta_variance_days": 0.5,
+        "fetched_at": "2026-11-23T00:00:00+00:00",
+    },
+]
 MOCK_SIGNALS: list[dict[str, Any]] = [{"kind": "port_congestion", "severity": 0.7}]
 
 
@@ -86,14 +98,14 @@ async def ingress(state: SCAState) -> NodeUpdate:
         "messages": [{"role": "system", "content": "ingress: mock backend snapshots loaded"}],
         "disruption_signals": list(MOCK_SIGNALS),
     }
-    if not state.get("run_id"):
-        update["run_id"] = "mock-run"
-    if not state.get("inventory_df"):
-        update["inventory_df"] = MOCK_INVENTORY_DF
+    if not state.get("thread_id"):
+        update["thread_id"] = "mock-run"
+    if not state.get("inventory_snapshot"):
+        update["inventory_snapshot"] = MOCK_INVENTORY_SNAPSHOT
     if not state.get("supplier_df"):
         update["supplier_df"] = MOCK_SUPPLIER_DF
-    if not state.get("freight_df"):
-        update["freight_df"] = MOCK_FREIGHT_DF
+    if not state.get("freight_quotes"):
+        update["freight_quotes"] = MOCK_FREIGHT_QUOTES
     return update
 
 
@@ -112,7 +124,7 @@ def route_after_supervisor(state: SCAState) -> str:
     SKU forces ``risk_assessor`` regardless of ``state["next_node"]``.
     """
     settings = get_settings()
-    if check_safety_stock(state.get("inventory_df", {}), settings.sca_safety_stock_days):
+    if check_safety_stock(state.get("inventory_snapshot", {}), settings.sca_safety_stock_days):
         return "risk_assessor"
     return state.get("next_node") or "responder"
 

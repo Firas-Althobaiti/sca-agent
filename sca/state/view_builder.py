@@ -29,12 +29,12 @@ def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]
     """Return only the task-relevant, S-4-safe slice of ``state``.
 
     - ``inventory``: counts plus the *flagged SKUs only* (never the full frame).
-    - ``risk``: signal counts by kind, computed risk level, risk assessment.
-    - ``logistics``: shipment/delay counts and the lane list from freight data.
+    - ``risk``: signal counts by kind and the computed risk level.
+    - ``logistics``: quote/delay counts and the lane list from freight quotes.
     - ``supplier``: supplier count and the top suppliers by share (Phase 2).
     """
     if task_type == "inventory":
-        rows = split_rows(state.get("inventory_df", {}))
+        rows = split_rows(state.get("inventory_snapshot", {}))
         flagged = [r for r in rows if bool(r.get("at_risk", False))]
         return {
             "task_type": task_type,
@@ -55,7 +55,7 @@ def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]
             "signal_count": len(signals),
             "signals_by_kind": by_kind,
             "risk_level": compute_risk_level(signals),
-            "risk_assessment": state.get("risk_assessment", {}),
+            "recorded_risk_level": state.get("risk_level"),
         }
     if task_type == "supplier":
         rows = split_rows(state.get("supplier_df", {}))
@@ -67,13 +67,24 @@ def build_reasoning_view(state: SCAState, task_type: TaskType) -> dict[str, Any]
                 {"supplier": r.get("supplier"), "share": r.get("share")} for r in ranked[:3]
             ],
         }
-    # logistics
-    rows = split_rows(state.get("freight_df", {}))
-    delayed = sum(1 for r in rows if str(r.get("status", "")).lower() in {"delayed", "at_risk"})
-    lanes = sorted({str(r.get("lane")) for r in rows if r.get("lane") is not None})
+    # logistics: freight_quotes is a raw record list (B-1), not a split dict
+    quotes = state.get("freight_quotes", [])
+    delayed = sum(
+        1
+        for q in quotes
+        if str(q.get("status", "")).lower() in {"delayed", "at_risk"}
+        or float(q.get("eta_variance_days", 0.0) or 0.0) >= 3.0
+    )
+    lanes = sorted(
+        {
+            f"{q.get('origin')}->{q.get('destination')}"
+            for q in quotes
+            if q.get("origin") is not None and q.get("destination") is not None
+        }
+    )
     return {
         "task_type": task_type,
-        "shipment_count": len(rows),
+        "shipment_count": len(quotes),
         "delayed_count": delayed,
         "lanes": lanes,
     }

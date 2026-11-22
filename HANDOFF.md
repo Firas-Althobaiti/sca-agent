@@ -259,3 +259,58 @@ Working directory `C:\Users\Firas\sca-agent`, Python 3.14.9:
   `ingest, inventory, logistics, normalize, plan, responder, risk, risk_assessor, supervisor, supplier`;
   forced path last message `risk_assessor: stub analysis`; default path last
   message `responder: summary (stub)`.
+
+## Phase 2.5 — Reconciliation
+
+Reconciliation commit (not a feature phase): `SCAState` field names aligned to
+blueprint §8.3. This intentionally overrides the standing no-rename rule — the
+brief explicitly deprecates the Phase 0 names. `docs/blueprint.md` §8.3 was
+rewritten to the canonical set and now states that `approval_status` is a
+single value, not a list.
+
+### Rename map (old → new)
+
+| Old (deprecated) | New (canonical §8.3) | Type change |
+|---|---|---|
+| `run_id` | `thread_id` | same (`str`) |
+| `tenant_id` | `user_context["tenant_id"]` | field removed; nested in `user_context: dict[str, Any]` (new) |
+| `inventory_df` | `inventory_snapshot` | now the split-orient **dict** (S-1); Phase 2's raw-record list folded into it with derived `days_of_cover`/`at_risk` columns |
+| `freight_df` | `freight_quotes` | now the raw quote record **list** (B-1) |
+| `risk_assessment` | `risk_level` | `dict` → `Literal["low","medium","high","critical"]` (aliases `RiskLevel`, `ApprovalStatus` exported from `sca.schemas.state`) |
+| `approvals` | `approval_status` | `dict[str, dict]` → single `Literal["pending","approved","rejected","edited"] \| None` |
+| `execution_receipts` | `executed_actions` | same; reducer `operator.add` kept |
+| — | `shipment_id: str \| None` | added |
+| `data_freshness` | kept, retyped | `list[dict]` → per-source `dict` keyed by source (`{source: {fetched_at, sla_met}}`) |
+
+### Files touched
+
+- `sca/schemas/state.py` — canonical schema; new `RiskLevel`/`ApprovalStatus` aliases.
+- `sca/graphs/top_level.py` — `ingress` writes `thread_id`/`inventory_snapshot`/`freight_quotes`; `route_after_supervisor` reads `inventory_snapshot`; mock constants renamed (`MOCK_INVENTORY_SNAPSHOT`, `MOCK_FREIGHT_QUOTES` as record list).
+- `sca/graphs/subgraphs/ingest.py` — tenant from `user_context`; `inventory_snapshot` split dict (only when absent, so seeded routing tests win); `data_freshness` dict.
+- `sca/graphs/subgraphs/{normalize,inventory,plan}.py` — read/write `inventory_snapshot` as split dict via `split_rows`.
+- `sca/graphs/subgraphs/risk.py` — `risk_assessment` write removed; only `risk_level`.
+- `sca/state/view_builder.py` — inventory branch reads `inventory_snapshot`; risk branch exposes `recorded_risk_level` instead of the old assessment dict; logistics branch consumes the `freight_quotes` record list (lanes `ORIGIN->DEST`, delayed = `status` in {delayed, at_risk} or `eta_variance_days >= 3`).
+- `docs/blueprint.md` — §8.3 rewritten to canonical fields + `approval_status` single-value clarification; §8.5 unchanged (Option B stands).
+- `tests/` — `test_state.py` (frozen field set = 15 canonical fields, reducers incl. `executed_actions`), `test_routing.py`, `test_view_builder.py`, `test_{ingest,inventory,risk,plan}_subgraph.py` updated to new names/shapes.
+
+### (a) Public symbols
+
+- `sca.schemas.state`: `SCAState`, plus new `RiskLevel`, `ApprovalStatus` (in `__all__`).
+- No public symbol from Phases 0–2 was deleted; six fields renamed per the map above (documented exception to the no-rename rule).
+
+### (b) Known TODOs
+
+- None new; all Phase 2 TODOs unchanged.
+
+### (c) Env vars added
+
+- None.
+
+### (d) Verification commands and verbatim outputs (Python 3.14.9, `uv pip install --system -e ".[dev]"` run first: `+ sca-agent==0.1.0 (from file:///C:/Users/Firas/sca-agent)`, `respx 0.23.1` importable)
+
+- `python3 -m pytest tests/unit tests/integration -q` → `49 passed, 17 warnings in 1.05s`
+- `python3 -m mypy sca --strict` → `Success: no issues found in 27 source files`
+- `python3 -m ruff check .` → `All checks passed!`
+- `python3 -m black --check .` → `39 files would be left unchanged.`
+- Acceptance grep `grep -rn "inventory_df\|freight_df\|risk_assessment\|execution_receipts\|\"approvals\"\|run_id" sca/ --include="*.py"` → **no matches** (exit 1)
+- `python3 -c "from sca.schemas.state import SCAState; print(sorted(SCAState.__annotations__))"` → `['approval_status', 'data_freshness', 'disruption_signals', 'executed_actions', 'freight_quotes', 'inventory_snapshot', 'messages', 'next_node', 'pending_actions', 'reasoning_view', 'risk_level', 'shipment_id', 'supplier_df', 'thread_id', 'user_context']`

@@ -26,10 +26,17 @@ def slug(value: Any) -> str:
 
 async def normalize_node(state: SCAState) -> dict[str, Any]:
     """Canonicalize IDs in snapshots and dedupe disruption signals."""
+    inv_rows = split_rows(state.get("inventory_snapshot", {}))
     inventory = [
         {**r, "sku": slug(r.get("sku", "")), "warehouse": slug(r.get("warehouse", ""))}
-        for r in state.get("inventory_snapshot", [])
+        for r in inv_rows
     ]
+    inv_columns = list(inventory[0].keys()) if inventory else []
+    inventory_snapshot = {
+        "columns": inv_columns,
+        "index": list(range(len(inventory))),
+        "data": [[r.get(c) for c in inv_columns] for r in inventory],
+    }
     quotes = [
         {**q, "origin": slug(q.get("origin", "")), "destination": slug(q.get("destination", ""))}
         for q in state.get("freight_quotes", [])
@@ -60,7 +67,7 @@ async def normalize_node(state: SCAState) -> dict[str, Any]:
         ],
     }
     return {
-        "inventory_snapshot": inventory,
+        "inventory_snapshot": inventory_snapshot,
         "freight_quotes": quotes,
         "disruption_signals": signals,
         "supplier_df": supplier_df,
