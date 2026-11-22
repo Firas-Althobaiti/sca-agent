@@ -124,27 +124,27 @@ other fields are last-write-wins.
 
 ### 8.3 `SCAState` — normative definition
 
-Implemented in `sca/schemas/state.py` (stdlib-only, per S-3):
+Implemented in `sca/schemas/state.py` (stdlib-only, per S-3). Field names are
+canonical as of the Phase 2.5 reconciliation (see HANDOFF.md for the rename
+map from the Phase 0 names):
 
 ```python
 class SCAState(TypedDict, total=False):
-    run_id: str
-    tenant_id: str
-    next_node: NotRequired[str]  # supervisor routing decision (Phase 1)
     messages: Annotated[list, operator.add]
-    disruption_signals: Annotated[list, operator.add]      # S-2
-    inventory_df: dict[str, Any]        # split-orient snapshot
-    supplier_df: dict[str, Any]         # S-1: orient="split"
-    freight_df: dict[str, Any]          # split-orient snapshot
-    inventory_snapshot: list[dict[str, Any]]   # raw backend records (Phase 2, B-1 fetched_at)
-    freight_quotes: list[dict[str, Any]]       # raw quote records (Phase 2, B-1)
-    data_freshness: list[dict[str, Any]]       # per-source {source, fetched_at, sla_met}
-    risk_level: NotRequired[str]               # deterministic, written by risk subgraph
-    risk_assessment: dict[str, Any]
-    pending_actions: Annotated[list[dict[str, Any]], operator.add]  # SI-1: proposals only
-    approvals: dict[str, dict[str, Any]]
-    execution_receipts: list[dict[str, Any]]
+    thread_id: str                              # run/thread id (checkpointing, tracing)
+    shipment_id: str | None                     # optional shipment in focus
+    user_context: dict[str, Any]                # caller context; tenant at user_context["tenant_id"]
+    supplier_df: dict[str, Any]                 # S-1: orient="split"
+    inventory_snapshot: dict[str, Any]          # S-1: orient="split" (ERP inventory)
+    freight_quotes: list[dict[str, Any]]        # raw quote records (B-1 fetched_at)
+    disruption_signals: Annotated[list[dict], operator.add]      # S-2
+    data_freshness: dict[str, Any]              # per-source {source: {fetched_at, sla_met}} (B-1)
+    risk_level: Literal["low","medium","high","critical"]        # deterministic, risk subgraph
+    pending_actions: Annotated[list[dict], operator.add]         # SI-1: proposals only
+    approval_status: Literal["pending","approved","rejected","edited"] | None  # ONE value, not a list
+    executed_actions: Annotated[list[dict], operator.add]        # written only by execute.py post-approval
     reasoning_view: NotRequired[dict[str, Any]]  # transient; S-4: summaries only
+    next_node: NotRequired[str]                  # supervisor routing decision
 ```
 
 | Field | Reducer | Notes |
@@ -152,9 +152,15 @@ class SCAState(TypedDict, total=False):
 | `messages` | `operator.add` | conversation / trace messages |
 | `disruption_signals` | `operator.add` | S-2; appended by ingest + risk |
 | `pending_actions` | `operator.add` | SI-1: proposals accumulate, never executed here |
+| `executed_actions` | `operator.add` | audit trail written only after approval (ADR-002) |
 | `reasoning_view` | last-write, `NotRequired` | transient per-node scratch; S-4: never a full DataFrame |
-| `next_node` | last-write, `NotRequired` | supervisor routing decision (Phase 1); read by the conditional edges |
+| `next_node` | last-write, `NotRequired` | supervisor routing decision; read by the conditional edges |
 | all others | last-write | `total=False` ⇒ every node returns partial updates |
+
+Clarification (Phase 2.5): `approval_status` is a **single** HITL decision for
+the current pending action — one `Literal` value or `None` — not a per-action
+map; per-action history lives in the `messages`/`executed_actions` audit
+channels.
 
 ### 8.5 Action-selection semantics (added Phase 1 — decision: option B)
 

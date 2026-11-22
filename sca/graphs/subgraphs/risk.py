@@ -34,7 +34,6 @@ async def risk_node(state: SCAState) -> dict[str, Any]:
     view = build_reasoning_view(state, "risk")
     return {
         "risk_level": level,
-        "risk_assessment": {"level": level, "score": round(score, 3), "signal_count": len(signals)},
         "reasoning_view": view,
         "messages": [
             {

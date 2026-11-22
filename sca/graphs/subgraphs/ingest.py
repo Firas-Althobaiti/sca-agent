@@ -1,9 +1,10 @@
 """Ingest subgraph: pull all five sources through the `DataBackend` (no LLM call).
 
-Writes ``inventory_snapshot`` (raw records), ``supplier_df`` (split-orient,
-S-1), ``freight_quotes``, ``disruption_signals``, and ``data_freshness`` (one
-entry per source with ``fetched_at`` and ``sla_met``, B-1). Also derives
-``inventory_df`` when absent so the Phase 1 routing check has a frame to read.
+Writes ``inventory_snapshot`` (split-orient dict with derived ``days_of_cover``
+/``at_risk`` columns, S-1), ``supplier_df`` (split-orient), ``freight_quotes``
+(raw records), ``disruption_signals``, and ``data_freshness`` (per-source dict
+keyed by source with ``fetched_at`` and ``sla_met``, B-1). Tenant scope is read
+from ``user_context``.
 """
 
 from __future__ import annotations
@@ -45,7 +46,9 @@ async def ingest_node(state: SCAState) -> dict[str, Any]:
     suppliers = await backend.fetch_suppliers()
     quotes = await backend.fetch_freight_quotes("ANY", "ANY")
     signals = await backend.fetch_risk_signals([])
-    sanctions = await backend.screen_sanctions(state.get("tenant_id", "tenant"), "*")
+    sanctions = await backend.screen_sanctions(
+        state.get("user_context", {}).get("tenant_id", "tenant"), "*"
+    )
 
     now = datetime.now(UTC).isoformat()
     fetched = {
@@ -55,21 +58,19 @@ async def ingest_node(state: SCAState) -> dict[str, Any]:
         "risk_signals": signals[0].get("fetched_at") if signals else now,
         "sanctions": sanctions.get("fetched_at", now),
     }
-    freshness = [
-        {
-            "source": source,
+    freshness: dict[str, dict[str, Any]] = {
+        source: {
             "fetched_at": fetched[source],
             "sla_met": not check_data_staleness(
                 {"fetched_at": fetched[source], "now": now}, settings.sca_data_staleness_sla_minutes
             ),
         }
         for source in _SOURCES
-    ]
+    }
 
     supplier_df = _split_dict(suppliers)
-    fresh_ok = sum(1 for f in freshness if f["sla_met"])
+    fresh_ok = sum(1 for f in freshness.values() if f["sla_met"])
     update: dict[str, Any] = {
-        "inventory_snapshot": inventory,
         "supplier_df": supplier_df,
         "freight_quotes": quotes,
         "disruption_signals": signals,
@@ -85,11 +86,12 @@ async def ingest_node(state: SCAState) -> dict[str, Any]:
             }
         ],
     }
-    if not state.get("run_id"):
-        update["run_id"] = "mock-run"
-    if not state.get("inventory_df"):
+    if not state.get("thread_id"):
+        update["thread_id"] = "mock-run"
+    if not state.get("inventory_snapshot"):
+        # caller-seeded snapshot wins (routing e2e tests rely on this)
         docs = [days_of_cover(r) for r in inventory]
-        update["inventory_df"] = _split_dict(
+        update["inventory_snapshot"] = _split_dict(
             inventory,
             extra={
                 "days_of_cover": [round(d, 2) for d in docs],

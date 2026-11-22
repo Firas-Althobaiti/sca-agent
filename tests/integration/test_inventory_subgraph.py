@@ -14,7 +14,9 @@ FIXTURES = Path(__file__).resolve().parents[2] / "sca" / "clients" / "fixtures"
 
 async def test_inventory_exceptions_match_fixture_under_stock_skus() -> None:
     settings = get_settings()
-    state = await build_ingest_subgraph().ainvoke({"run_id": "it-inv", "tenant_id": "acme"})
+    state = await build_ingest_subgraph().ainvoke(
+        {"thread_id": "it-inv", "user_context": {"tenant_id": "acme"}}
+    )
     result = await build_inventory_subgraph().ainvoke(state)
 
     fixture_rows = json.loads((FIXTURES / "inventory.json").read_text(encoding="utf-8"))

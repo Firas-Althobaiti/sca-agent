@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
-from sca.guardrails.rules import check_supplier_concentration, days_of_cover
+from sca.guardrails.rules import check_supplier_concentration, days_of_cover, split_rows
 from sca.schemas.state import SCAState
 
 __all__ = ["ACTION_TYPES", "build_plan_subgraph", "plan_node"]
@@ -28,7 +28,7 @@ async def plan_node(state: SCAState) -> dict[str, Any]:
     """Read ``risk_level`` / ``inventory_snapshot`` / ``supplier_df`` and propose."""
     settings = get_settings()
     risk_level = state.get("risk_level", "low")
-    rows = state.get("inventory_snapshot", [])
+    rows = split_rows(state.get("inventory_snapshot", {}))
     under_stock = any(days_of_cover(r) < settings.sca_safety_stock_days for r in rows)
     concentrated = check_supplier_concentration(
         state.get("supplier_df", {}), settings.sca_supplier_concentration_threshold

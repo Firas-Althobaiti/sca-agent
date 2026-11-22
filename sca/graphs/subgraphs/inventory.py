@@ -17,7 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
-from sca.guardrails.rules import available_units, days_of_cover
+from sca.guardrails.rules import available_units, days_of_cover, split_rows
 from sca.schemas.state import SCAState
 from sca.state.view_builder import build_reasoning_view
 
@@ -27,7 +27,7 @@ __all__ = ["build_inventory_subgraph", "inventory_node"]
 async def inventory_node(state: SCAState) -> dict[str, Any]:
     """Flag under-stock SKUs and write a concise exception summary."""
     settings = get_settings()
-    rows = state.get("inventory_snapshot", [])
+    rows = split_rows(state.get("inventory_snapshot", {}))
     exceptions = [
         {
             "sku": r.get("sku"),
@@ -43,9 +43,9 @@ async def inventory_node(state: SCAState) -> dict[str, Any]:
     for row, r in zip(data, rows, strict=False):
         doc = days_of_cover(r)
         row.extend([round(doc, 2), doc < settings.sca_safety_stock_days])
-    inventory_df = {"columns": columns, "index": list(range(len(rows))), "data": data}
+    inventory_snapshot = {"columns": columns, "index": list(range(len(rows))), "data": data}
 
-    view = build_reasoning_view({**state, "inventory_df": inventory_df}, "inventory")
+    view = build_reasoning_view({**state, "inventory_snapshot": inventory_snapshot}, "inventory")
     if exceptions:
         summary = "inventory exceptions (under safety stock): " + ", ".join(
             f"{e['sku']} (days_of_cover={e['days_of_cover']})" for e in exceptions
@@ -53,7 +53,7 @@ async def inventory_node(state: SCAState) -> dict[str, Any]:
     else:
         summary = "inventory: all SKUs within safety stock"
     return {
-        "inventory_df": inventory_df,
+        "inventory_snapshot": inventory_snapshot,
         "reasoning_view": view,
         "messages": [{"role": "assistant", "content": summary}],
     }
