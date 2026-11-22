@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     sca_fixture_dir: str = "sca/clients/fixtures"
     sca_artifact_dir: str = "artifacts"
 
+    # --- live backend endpoints (used only when sca_backend="live") ---
+    sca_erp_base_url: str = "http://erp.internal"
+    sca_freight_base_url: str = "https://api.freight.example.com"
+    sca_freight_api_key: str | None = None
+    sca_sanctions_base_url: str = "https://api.sanctions.example.com"
+    sca_risk_base_url: str = "https://api.risk.example.com"
+
     # --- logging (read here so sca.logging never touches os.environ) ---
     sca_env: str = "development"
     sca_log_level: str = "INFO"

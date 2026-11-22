@@ -1,0 +1,10 @@
+[
+  {"sku": "SKU-A1", "warehouse": "WH-EAST", "on_hand": 50, "in_transit": 10, "committed": 40, "daily_demand": 5, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-A2", "warehouse": "WH-EAST", "on_hand": 400, "in_transit": 50, "committed": 100, "daily_demand": 10, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-B1", "warehouse": "WH-WEST", "on_hand": 30, "in_transit": 0, "committed": 25, "daily_demand": 2, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-B2", "warehouse": "WH-WEST", "on_hand": 900, "in_transit": 100, "committed": 200, "daily_demand": 20, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-C1", "warehouse": "WH-EAST", "on_hand": 120, "in_transit": 20, "committed": 60, "daily_demand": 8, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-C2", "warehouse": "WH-WEST", "on_hand": 60, "in_transit": 60, "committed": 40, "daily_demand": 4, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-D1", "warehouse": "WH-EAST", "on_hand": 500, "in_transit": 0, "committed": 100, "daily_demand": 10, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"sku": "SKU-D2", "warehouse": "WH-WEST", "on_hand": 200, "in_transit": 100, "committed": 50, "daily_demand": 15, "fetched_at": "2026-11-22T12:00:00+00:00"}
+]

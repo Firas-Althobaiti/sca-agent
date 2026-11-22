@@ -1,0 +1,6 @@
+[
+  {"supplier": "Acme Supplies", "country": "US", "share": 0.55, "spend": 550000.0, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"supplier": "Baltic Parts", "country": "DE", "share": 0.20, "spend": 200000.0, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"supplier": "Casa Verde", "country": "BR", "share": 0.15, "spend": 150000.0, "fetched_at": "2026-11-22T12:00:00+00:00"},
+  {"supplier": "Delta Metals", "country": "CN", "share": 0.10, "spend": 100000.0, "fetched_at": "2026-11-22T12:00:00+00:00"}
+]

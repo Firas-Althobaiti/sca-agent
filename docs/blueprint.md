@@ -136,6 +136,10 @@ class SCAState(TypedDict, total=False):
     inventory_df: dict[str, Any]        # split-orient snapshot
     supplier_df: dict[str, Any]         # S-1: orient="split"
     freight_df: dict[str, Any]          # split-orient snapshot
+    inventory_snapshot: list[dict[str, Any]]   # raw backend records (Phase 2, B-1 fetched_at)
+    freight_quotes: list[dict[str, Any]]       # raw quote records (Phase 2, B-1)
+    data_freshness: list[dict[str, Any]]       # per-source {source, fetched_at, sla_met}
+    risk_level: NotRequired[str]               # deterministic, written by risk subgraph
     risk_assessment: dict[str, Any]
     pending_actions: Annotated[list[dict[str, Any]], operator.add]  # SI-1: proposals only
     approvals: dict[str, dict[str, Any]]
