@@ -47,3 +47,8 @@ Any dependency added during a phase must be recorded in `pyproject.toml`
 under the appropriate extras group (`dev`, `postgres`, `dataframe`, `eval`, `docs`)
 in the same commit that first uses it. Ad-hoc `pip install <pkg>` without a
 corresponding `pyproject.toml` edit is a gate failure.
+
+When in doubt: every `from X import Y` that doesn't resolve to `sca` or the
+Python stdlib requires an entry in `pyproject.toml`. Run `python -m mypy sca
+--strict` before committing; if it reports `import-not-found`, the dependency
+is either missing from `pyproject.toml` or not installed in the active `.venv`.

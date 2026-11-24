@@ -22,6 +22,7 @@ EXPECTED_FIELDS = {
     "data_freshness",
     "risk_level",
     "approval_status",
+    "current_action_edits",
     "reasoning_view",
     "next_node",
 }

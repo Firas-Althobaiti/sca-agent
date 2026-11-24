@@ -16,6 +16,7 @@ htmlcov/
 # Local config / secrets
 .env
 .sca/
+artifacts/
 
 # Editor
 .idea/

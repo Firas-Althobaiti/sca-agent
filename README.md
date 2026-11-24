@@ -89,6 +89,7 @@ sca-agent/
 │   │   ├── mock.py                  # fixture-backed MockBackend
 │   │   ├── live.py                  # LiveBackend composing the HTTP clients
 │   │   ├── erp.py / freight.py / sanctions.py
+│   │   └── side_effects.py          # idempotent side-effect execution (SI-1 call target)
 │   │   └── fixtures/                # JSON fixtures (every record has fetched_at)
 │   │       ├── inventory.json
 │   │       ├── suppliers.json
@@ -97,9 +98,17 @@ sca-agent/
 │   │       └── sanctions.json
 │   ├── backends/                    # (later phase) alias dir if needed
 │   ├── nodes/
-│   │   └── execute.py               # (later phase) SI-1: only side-effect call site
+│   │   ├── __init__.py
+│   │   ├── hitl_gate.py             # deterministic HITL interrupt node (ADR-002)
+│   │   └── execute.py               # SI-1: only side-effect call site (idempotent)
 │   ├── tools/                       # (later phase) tool inventory (blueprint §6)
 │   ├── cli/                         # (later phase) typer app; make demo/eval/seed
+│   ├── api/                         # FastAPI app; HITL approvals surface
+│   │   ├── __init__.py
+│   │   ├── app.py                   # create_app(); checkpointer built in lifespan
+│   │   └── routers/
+│   │       ├── __init__.py
+│   │       └── approvals.py         # GET /approvals/pending; POST /approvals/{id}/resume
 │   └── eval/
 │       ├── __init__.py
 │       └── gold/                    # gold datasets (data + docs, not a package)

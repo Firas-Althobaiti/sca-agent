@@ -1,4 +1,4 @@
-"""Top-level graph: ingress -> supervisor -> conditional route -> specialist/responder -> END.
+"""Top-level graph: ingress -> supervisor -> conditional route -> pipeline -> HITL -> responder.
 
 Routing choice (Phase-1 spec asked to choose and document): **conditional edges
 with a path map**, not ``Command(goto=...)``. Reason: the safety-stock guardrail
@@ -13,16 +13,31 @@ the Phase-0 reducer — see HANDOFF.md Phase 1 / Decisions.
 
 Phase 2 wiring: the seven domain subgraphs (``sca/graphs/subgraphs/``) share
 ``SCAState`` and are added directly as nodes — no wrapper state transformation.
-Flow: START -> ingest -> supervisor -> {forced `risk_assessor` leaf |
-normalize -> inventory -> supplier -> logistics -> risk -> plan -> responder}.
+
+Phase 3 routing (Flag 3 fix): the old forced-route risk leaf is DELETED. When
+``check_safety_stock`` is True the graph now runs the FULL
+pipeline ``normalize -> inventory -> supplier -> logistics -> risk -> plan``
+with ``risk_level="critical"`` forced in state (only if not already set) by
+the ``safety_stock_escalation`` node, so ``plan`` appends a proposal to
+``pending_actions`` on the path that most needs one. Flow:
+
+``START -> ingest -> supervisor -> {safety_stock_escalation -> normalize |
+normalize | responder} -> inventory -> supplier -> logistics -> risk -> plan
+-> hitl_gate -> {execute | responder} -> responder -> END``.
+
+``hitl_gate`` interrupts (HITL) when the pending action requires human
+approval; on resume, ``approved``/``edited``/``rejected`` route to ``execute``
+(which records the outcome in ``executed_actions`` — rejections never touch
+the side-effect tool, SI-1) and then to ``responder``.
+
 The Phase 1 `ingress` stub is kept as an exported symbol but the entry node is
-now the ingest subgraph, so ``inventory_snapshot`` is
-populated before the supervisor's safety-stock check runs.
+the ingest subgraph, so ``inventory_snapshot`` is populated before the
+supervisor's safety-stock check runs.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -38,7 +53,12 @@ from sca.graphs.subgraphs import (
     build_supplier_subgraph,
 )
 from sca.guardrails.rules import check_safety_stock
+from sca.nodes.execute import execute_node
+from sca.nodes.hitl_gate import hitl_gate_node
 from sca.schemas.state import SCAState
+
+if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
 
 __all__ = [
     "build_top_level_graph",
@@ -46,13 +66,13 @@ __all__ = [
     "inventory_analyst",
     "logistics_planner",
     "responder",
-    "risk_assessor",
+    "route_after_hitl",
     "route_after_supervisor",
+    "safety_stock_escalation",
     "supervisor",
 ]
 
 NodeUpdate = dict[str, Any]
-
 # Deterministic mock snapshots (split-orient, S-1). Fixture files under
 # Settings.sca_fixture_dir land with the backend phase; until then ingress
 # fills missing state fields with these.
@@ -60,7 +80,7 @@ MOCK_INVENTORY_SNAPSHOT: dict[str, Any] = {
     "columns": ["sku", "on_hand", "daily_demand", "days_of_cover", "at_risk"],
     "index": [0, 1],
     "data": [
-        ["SKU-1", 100, 10, 10.0, True],  # under the 21-day safety stock -> forces risk_assessor
+        ["SKU-1", 100, 10, 10.0, True],  # under the 21-day safety stock -> forces the full pipeline
         ["SKU-2", 500, 5, 100.0, False],
     ],
 }
@@ -117,21 +137,38 @@ async def supervisor(state: SCAState) -> NodeUpdate:
     }
 
 
+async def safety_stock_escalation(state: SCAState) -> NodeUpdate:
+    """Flag-3 replacement for the deleted forced-route risk leaf.
+
+    Sets ``risk_level="critical"`` (only if not already set) so the forced
+    safety-stock-breach path flows through the full pipeline and ``plan``
+    proposes an action, instead of ending at a leaf that produced none.
+    """
+    update: NodeUpdate = {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": "safety_stock_escalation: breach confirmed; risk_level=critical, "
+                "running full pipeline through plan",
+            }
+        ]
+    }
+    if state.get("risk_level") is None:
+        update["risk_level"] = "critical"
+    return update
+
+
 def route_after_supervisor(state: SCAState) -> str:
     """Deterministic conditional edge (C-1).
 
     The safety-stock guardrail OVERRIDES the supervisor stub: any under-stock
-    SKU forces ``risk_assessor`` regardless of ``state["next_node"]``.
+    SKU forces the escalation + full pipeline (``escalate`` -> ``normalize``
+    -> ... -> ``plan``) regardless of ``state["next_node"]``.
     """
     settings = get_settings()
     if check_safety_stock(state.get("inventory_snapshot", {}), settings.sca_safety_stock_days):
-        return "risk_assessor"
+        return "escalate"
     return state.get("next_node") or "responder"
-
-
-async def risk_assessor(state: SCAState) -> NodeUpdate:
-    """Placeholder specialist node (Phase 1 stub)."""
-    return {"messages": [{"role": "assistant", "content": "risk_assessor: stub analysis"}]}
 
 
 async def inventory_analyst(state: SCAState) -> NodeUpdate:
@@ -144,48 +181,79 @@ async def logistics_planner(state: SCAState) -> NodeUpdate:
     return {"messages": [{"role": "assistant", "content": "logistics_planner: stub analysis"}]}
 
 
+def route_after_hitl(state: SCAState) -> str:
+    """Deterministic conditional edge after ``hitl_gate`` (Phase 3).
+
+    Any recorded HITL decision (``approved``/``edited``/``rejected``) routes to
+    ``execute``, which performs the side effect on approval or records the
+    rejection — both append to ``executed_actions`` (audit) — and then flows
+    to ``responder``. Anything else (no decision) goes straight to responder.
+    """
+    if state.get("approval_status") in {"approved", "edited", "rejected"}:
+        return "execute"
+    return "responder"
+
+
 async def responder(state: SCAState) -> NodeUpdate:
     """Stub responder: final user-facing message (Phase 1)."""
     return {"messages": [{"role": "assistant", "content": "responder: summary (stub)"}]}
 
 
-def build_top_level_graph() -> CompiledStateGraph[SCAState]:
-    """Compile the top-level graph (Phase 2 wiring).
+def build_top_level_graph(
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+) -> CompiledStateGraph[SCAState]:
+    """Compile the top-level graph (Phase 3 wiring).
 
-    ``START -> ingest -> supervisor`` then the Phase 1 deterministic
-    conditional edges: safety-stock violation forces ``risk_assessor`` (leaf);
-    otherwise the pipeline ``normalize -> inventory -> supplier -> logistics
-    -> risk -> plan -> responder`` runs. All subgraphs share ``SCAState`` and
-    are added directly as nodes (no wrapper state transformation).
+    ``START -> ingest -> supervisor`` then the deterministic conditional edges:
+    a safety-stock violation forces ``safety_stock_escalation`` (sets
+    ``risk_level="critical"``) which continues into the pipeline
+    ``normalize -> inventory -> supplier -> logistics -> risk -> plan``;
+    otherwise the supervisor's ``next_node`` (stub: ``responder``) is followed.
+    ``plan -> hitl_gate``; from ``hitl_gate`` a recorded decision routes to
+    ``execute`` (SI-1 side effects / rejection audit) and then ``responder``.
+    All subgraphs share ``SCAState`` and are added directly as nodes (no wrapper
+    state transformation). When ``checkpointer`` is provided the graph is
+    compiled with it (required for HITL interrupts to persist).
     """
     graph = StateGraph(SCAState)
     graph.add_node("ingest", build_ingest_subgraph())
     graph.add_node("supervisor", supervisor)
+    graph.add_node("safety_stock_escalation", safety_stock_escalation)
     graph.add_node("normalize", build_normalize_subgraph())
     graph.add_node("inventory", build_inventory_subgraph())
     graph.add_node("supplier", build_supplier_subgraph())
     graph.add_node("logistics", build_logistics_subgraph())
     graph.add_node("risk", build_risk_subgraph())
     graph.add_node("plan", build_plan_subgraph())
+    graph.add_node("hitl_gate", hitl_gate_node)
+    graph.add_node("execute", execute_node)
     graph.add_node("responder", responder)
-    graph.add_node("risk_assessor", risk_assessor)  # Phase 1 forced-route leaf
     graph.add_edge(START, "ingest")
     graph.add_edge("ingest", "supervisor")
     graph.add_conditional_edges(
         "supervisor",
         route_after_supervisor,
         {
-            "risk_assessor": "risk_assessor",
+            "escalate": "safety_stock_escalation",
             "normalize": "normalize",
             "responder": "responder",
         },
     )
+    graph.add_edge("safety_stock_escalation", "normalize")
     graph.add_edge("normalize", "inventory")
     graph.add_edge("inventory", "supplier")
     graph.add_edge("supplier", "logistics")
     graph.add_edge("logistics", "risk")
     graph.add_edge("risk", "plan")
-    graph.add_edge("plan", "responder")
+    graph.add_edge("plan", "hitl_gate")
+    graph.add_conditional_edges(
+        "hitl_gate",
+        route_after_hitl,
+        {
+            "execute": "execute",
+            "responder": "responder",
+        },
+    )
+    graph.add_edge("execute", "responder")
     graph.add_edge("responder", END)
-    graph.add_edge("risk_assessor", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)

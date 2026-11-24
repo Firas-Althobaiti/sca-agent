@@ -314,3 +314,155 @@ single value, not a list.
 - `python3 -m black --check .` → `39 files would be left unchanged.`
 - Acceptance grep `grep -rn "inventory_df\|freight_df\|risk_assessment\|execution_receipts\|\"approvals\"\|run_id" sca/ --include="*.py"` → **no matches** (exit 1)
 - `python3 -c "from sca.schemas.state import SCAState; print(sorted(SCAState.__annotations__))"` → `['approval_status', 'data_freshness', 'disruption_signals', 'executed_actions', 'freight_quotes', 'inventory_snapshot', 'messages', 'next_node', 'pending_actions', 'reasoning_view', 'risk_level', 'shipment_id', 'supplier_df', 'thread_id', 'user_context']`
+
+## Phase 3 — Handoff
+
+### Step 0 — prerequisite fixes (verified green before Step 1)
+
+- **0a routing fix (Flag 3)**: the `risk_assessor` leaf node is deleted from
+  `sca/graphs/top_level.py` (and from `sca/graphs/__init__.py` exports). When
+  `check_safety_stock` is True, `route_after_supervisor` now returns `"escalate"`
+  → new node `safety_stock_escalation` sets `risk_level="critical"` (only if not
+  already set) and continues into the full pipeline
+  `normalize → inventory → supplier → logistics → risk → plan`. The risk
+  subgraph never downgrades a forced `critical` (`risk.py`). `plan` then appends
+  a proposal to `pending_actions` and sets `approval_status="pending"`.
+  `tests/unit/test_routing.py` rewritten: asserts non-empty `pending_actions` at
+  graph exit (paused at the HITL gate), `risk_level=="critical"`, node sequence
+  contains `plan` before `responder` (across the interrupt + resume), and the
+  old risk leaf symbol is absent from the compiled graph's nodes.
+- **0b test gaps (Flag 2)**: added `tests/integration/test_normalize_subgraph.py`
+  (upper-case SKU/supplier/region/lane slugs; `(source, severity,
+  affected_regions)` dedupe preserving `raw_excerpt`), `test_supplier_subgraph.py`
+  (Acme 0.55 share flagged `concentration VIOLATED` by
+  `check_supplier_concentration`; DELTA METALS/CN `matched=True`, score 0.97,
+  matched_entity recorded verbatim in `messages`), `test_logistics_subgraph.py`
+  (3 freight quotes aggregate: `3 quotes, 2 delayed, avg eta variance 4.5d`,
+  lanes `HAM->NYC`, `SHA->LAX`; ETA variance surfaced in `reasoning_view`).
+
+### Decisions / deviations (recorded)
+
+- **Blueprint sections**: `docs/blueprint.md` has no §8.6/§8.7 (it ends at §8.5);
+  §8.3/§8.5 were the applicable sections.
+- **`get_checkpointer` is `async`** (`sca/config.py`): the async savers bind to
+  the running event loop at construction and all nodes are `async def`, so graphs
+  are driven with `ainvoke`. It returns `AsyncSqliteSaver` (sqlite, at
+  `SCA_CHECKPOINT_SQLITE_PATH`) or `AsyncPostgresSaver` (postgres, over
+  `DATABASE_URL`) — both subclasses of `BaseCheckpointSaver[Any]`. The in-memory
+  saver is deliberately not offered in `sca/` (tests only).
+- **Wiring deviation**: the brief's edge list said `rejected → responder`, but
+  `execute` must run on rejection too — SI-1 says `executed_actions` is written
+  only by `sca/nodes/execute.py`, and Test D requires
+  `executed_actions[-1]["status"]=="rejected"`. So `route_after_hitl` sends
+  `approved`/`edited`/`rejected` all to `execute`, then `execute → responder`.
+- **README layout**: extended with `sca/api/` (`app.py`, `routers/approvals.py`),
+  `sca/nodes/{__init__,hitl_gate,execute}.py`, `sca/clients/side_effects.py` —
+  the brief's CREATE block explicitly names `sca/api/routers/approvals.py`.
+- **`SCAState` gained `current_action_edits: NotRequired[dict]`** (additive; no
+  renames). `Settings` gained `sca_checkpoint_sqlite_path` and
+  `sca_side_effect_sqlite_path` (additive). `.env.example` updated; `artifacts/`
+  gitignored.
+- **Dependencies** (recorded in `pyproject.toml` in this commit): `fastapi` +
+  `langgraph-checkpoint-sqlite` in main deps, `uvicorn` in dev, new `postgres`
+  extra (`langgraph-checkpoint-postgres`, `psycopg[binary]`). Installed with pip:
+  fastapi 0.165.0, langgraph-checkpoint-postgres 3.2.1, psycopg 3.3.9
+  (`psycopg[binary]` for libpq).
+- **API checkpointer lifecycle**: `create_app(settings, checkpointer=None)` builds
+  the saver inside the FastAPI **lifespan** via `await get_checkpointer(settings)`
+  (single event loop shared with the graph); tests can pass their own saver.
+  `sca.api.app:app` is the module-level ASGI app.
+
+### Semantics (canonical, Phase 3)
+
+- **`pending_actions[-1]` convention** (Phase 1 Option B, unchanged): `hitl_gate`
+  and `execute` both select the latest proposal via `pending_actions[-1]`.
+- **`executed_actions` semantics**: append-only audit written ONLY by
+  `sca/nodes/execute.py`. Entry shape:
+  `{action, status, result?, idempotency_key, decided_at, decided_by}` where
+  `status ∈ {"executed", "rejected"}` (`result` only on execution).
+  `approval_status` is the single HITL decision for the pending action;
+  on `edited`, `hitl_gate` writes `current_action_edits` and `execute`
+  deep-merges it into the action BEFORE computing the idempotency key.
+- **Idempotency**: `idempotency_key = sha256(thread_id + canonical_json(action))`
+  (`canonical_json` = sorted-keys compact JSON). `execute_side_effect` consults
+  the idempotency store keyed by that key; a duplicate returns the prior result
+  verbatim without re-executing, and `execute` does not append a second
+  `executed_actions` entry for a known key. Store backend follows
+  `SCA_CHECKPOINTER`: SQLite (`get_idempotency_store` →
+  `SqliteIdempotencyStore` at `SCA_SIDE_EFFECT_SQLITE_PATH`) or Postgres
+  (`PostgresIdempotencyStore` over `DATABASE_URL`).
+- **HITL gate** (`sca/guardrails/hitl.py::should_interrupt`): interrupts if
+  `action_type ∈ {switch_supplier, create_purchase_order, adjust_safety_stock}`
+  OR `confidence < sca_hitl_confidence_floor` OR `not supplier_concentration_ok`
+  OR `risk_level == "critical"`. Empty `pending_actions` → pass-through
+  `approval_status="approved"`. Interrupt payload:
+  `{proposed_action, reason, impact_scope, confidence, evidence_refs, required_role}`;
+  resume via `Command(resume={"status": approved|rejected|edited, "edits"?})`.
+- **Approvals API**: `GET /approvals/pending` scans the checkpointer
+  (`alist(None)`, latest checkpoint per thread by `ts`) for threads with
+  non-empty `pending_actions` and `approval_status ∈ {None, "pending"}` and
+  returns `{thread_id, approval_status, proposed_action, interrupts}` (interrupt
+  payloads read from the checkpoint's `__interrupt__` pending writes).
+  `POST /approvals/{thread_id}/resume` with `{status, edits?}` resumes via
+  `Command(resume=...)` and returns `{thread_id, approval_status, pending_actions,
+  executed_actions}`.
+
+### (a) Public symbols exported
+
+- `sca.guardrails.hitl`: `should_interrupt`, `HITL_ACTION_TYPES` (re-exported from
+  `sca.guardrails`).
+- `sca.nodes`: `hitl_gate_node`, `execute_node`, `deep_merge`, `canonical_json`,
+  `compute_idempotency_key`.
+- `sca.clients.side_effects`: `execute_side_effect`, `get_idempotency_store`,
+  `IdempotencyStore`, `SqliteIdempotencyStore`, `PostgresIdempotencyStore`.
+- `sca.config`: `get_checkpointer` (async) + new Settings fields.
+- `sca.graphs.top_level`: `safety_stock_escalation`, `route_after_hitl`,
+  `build_top_level_graph(checkpointer=None)` (risk leaf symbol removed);
+  re-exported from `sca.graphs`.
+- `sca.api`: `create_app`, module-level `app`; `sca.api.routers.approvals.router`.
+- `sca.schemas.state`: `SCAState` + `current_action_edits`.
+- Tests: `tests/unit/test_hitl_rules.py`, rewritten `test_routing.py`, updated
+  `test_state.py`, `tests/integration/test_{normalize,supplier,logistics}_subgraph.py`,
+  `test_hitl_flow.py`, `test_approvals_router.py`.
+
+### (b) Known TODOs / deferred
+
+- `_perform_side_effect` simulates the ERP/OMS write (deterministic
+  `EXEC-<key>` reference); real HTTP side-effect calls land with the live
+  backend wiring.
+- `get_checkpointer` postgres path is import- and unit-level only here (no live
+  Postgres in this environment); the sqlite path is exercised end-to-end via the
+  approvals router test.
+- The Phase 2 latent reducer accumulation (append-only `disruption_signals`
+  re-appended by `normalize` in a full pipeline run) is unchanged — out of scope
+  for this phase.
+
+### (c) Env vars added
+
+- `SCA_CHECKPOINT_SQLITE_PATH` (default `artifacts/checkpoints.sqlite3`),
+  `SCA_SIDE_EFFECT_SQLITE_PATH` (default `artifacts/side_effects.sqlite3`);
+  `DATABASE_URL` is now actually consumed when `SCA_CHECKPOINTER=postgres`.
+
+### (d) Gate verification (working dir `C:\Users\Firas\sca-agent`, Python 3.14.9)
+
+- `python3 -m pytest tests/unit tests/integration -q` → `78 passed, 17 warnings in 2.26s`
+- Phase 3 suites verbose: `34 passed` — incl. Test A
+  `test_A_switch_supplier_at_0_9_interrupts_on_action_type PASSED`, Test B
+  `test_B_edited_resume_applies_edits_before_execution PASSED`, Test C
+  `test_C_duplicate_resume_executes_exactly_once PASSED` (2 `execute_side_effect`
+  calls, same key, prior result returned, 1 underlying effect, 1
+  `executed_actions` entry), Test D
+  `test_D_rejection_records_without_side_effect PASSED` (side-effect spy never
+  called, `executed_actions[-1]["status"]=="rejected"`); approvals router:
+  paused thread in `GET /approvals/pending`, resume clears it, state moves to
+  `approved`/`rejected` — all PASSED.
+- Pre-requisite assertion: `test_safety_stock_breach_produces_pending_action_and_plan_before_responder`
+  PASSED — safety-stock breach yields non-empty `pending_actions` at graph exit
+  with `plan` before `responder` in the node sequence.
+- `python3 -m mypy sca --strict` → `Success: no issues found in 36 source files`
+- `python3 -m ruff check .` → `All checks passed!`
+- `python3 -m black --check .` → `54 files would be left unchanged.`
+- Acceptance greps over `sca/**/*.py`: in-memory saver token → none; old risk
+  leaf token → none (Flag 3); `execute_side_effect` in `sca/graphs/subgraphs/` →
+  none (SI-1); `^import pandas` → none (S-3); `os.environ` outside
+  `sca/config.py` → none; `type: ignore` → none.
