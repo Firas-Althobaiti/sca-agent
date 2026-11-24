@@ -6,8 +6,9 @@ from sca.graphs.top_level import (
     inventory_analyst,
     logistics_planner,
     responder,
-    risk_assessor,
+    route_after_hitl,
     route_after_supervisor,
+    safety_stock_escalation,
     supervisor,
 )
 
@@ -17,7 +18,8 @@ __all__ = [
     "inventory_analyst",
     "logistics_planner",
     "responder",
-    "risk_assessor",
+    "route_after_hitl",
     "route_after_supervisor",
+    "safety_stock_escalation",
     "supervisor",
 ]

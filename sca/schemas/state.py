@@ -99,3 +99,11 @@ class SCAState(TypedDict, total=False):
 
     next_node: NotRequired[str]
     """Supervisor routing decision; read by the conditional edge."""
+
+    current_action_edits: NotRequired[dict[str, Any]]
+    """HITL `edited` resume payload (Phase 3).
+
+    Written only by ``hitl_gate`` when the operator resumes with
+    ``{"status": "edited", "edits": {...}}``; ``execute`` deep-merges it into
+    ``pending_actions[-1]`` before computing the idempotency key.
+    """

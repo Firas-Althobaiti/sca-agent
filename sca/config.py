@@ -9,11 +9,15 @@ calls `get_settings()`; no module reads `os.environ` directly.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-__all__ = ["Settings", "get_settings"]
+if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
+
+__all__ = ["Settings", "get_checkpointer", "get_settings"]
 
 
 class Settings(BaseSettings):
@@ -44,6 +48,8 @@ class Settings(BaseSettings):
     # --- paths ---
     sca_fixture_dir: str = "sca/clients/fixtures"
     sca_artifact_dir: str = "artifacts"
+    sca_checkpoint_sqlite_path: str = "artifacts/checkpoints.sqlite3"
+    sca_side_effect_sqlite_path: str = "artifacts/side_effects.sqlite3"
 
     # --- live backend endpoints (used only when sca_backend="live") ---
     sca_erp_base_url: str = "http://erp.internal"
@@ -61,3 +67,32 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return the process-wide cached `Settings` instance."""
     return Settings()
+
+
+async def get_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
+    """Factory for the LangGraph checkpointer selected by ``SCA_CHECKPOINTER``.
+
+    Async on purpose: the async savers (``AsyncSqliteSaver`` /
+    ``AsyncPostgresSaver``) bind to the running event loop at construction, and
+    every node in this repo is ``async def``, so graphs are always driven with
+    ``ainvoke``. The in-memory saver is intentionally NOT offered here — it is
+    allowed only inside ``tests/``.
+
+    - ``sqlite`` (default) -> ``AsyncSqliteSaver`` at ``SCA_CHECKPOINT_SQLITE_PATH``
+    - ``postgres`` -> ``AsyncPostgresSaver`` over ``DATABASE_URL``
+    """
+    if settings.sca_checkpointer == "sqlite":
+        import aiosqlite
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+        Path(settings.sca_checkpoint_sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+        return AsyncSqliteSaver(aiosqlite.connect(settings.sca_checkpoint_sqlite_path))
+    if settings.sca_checkpointer == "postgres":
+        import psycopg
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        if not settings.database_url:
+            raise ValueError("SCA_CHECKPOINTER=postgres requires DATABASE_URL to be set")
+        conn: Any = await psycopg.AsyncConnection.connect(settings.database_url)
+        return AsyncPostgresSaver(conn)
+    raise ValueError(f"unknown sca_checkpointer: {settings.sca_checkpointer!r}")

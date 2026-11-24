@@ -73,6 +73,7 @@ async def plan_node(state: SCAState) -> dict[str, Any]:
     }
     return {
         "pending_actions": [proposal],
+        "approval_status": "pending",  # Phase 3: proposal awaits the HITL gate
         "messages": [
             {
                 "role": "assistant",

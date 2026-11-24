@@ -22,6 +22,10 @@ async def risk_node(state: SCAState) -> dict[str, Any]:
     """Aggregate signals into ``risk_level`` plus an evidence summary."""
     signals = state.get("disruption_signals", [])
     level = compute_risk_level(signals)
+    if state.get("risk_level") == "critical":
+        # A forced escalation (safety-stock breach, top_level Flag-3 fix) is
+        # never downgraded by the signal score.
+        level = "critical"
     score = sum(float(s.get("severity", 0.0)) for s in signals)
     evidence = [
         {
