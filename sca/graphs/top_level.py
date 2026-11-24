@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
 
 __all__ = [
+    "build_invocation_config",
     "build_top_level_graph",
     "ingress",
     "inventory_analyst",
@@ -199,10 +200,36 @@ async def responder(state: SCAState) -> NodeUpdate:
     return {"messages": [{"role": "assistant", "content": "responder: summary (stub)"}]}
 
 
+def build_invocation_config(
+    state: SCAState,
+    extra_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the RunnableConfig for one invocation of the top-level graph (Phase 4).
+
+    ``metadata`` always carries the four trace keys — ``thread_id``,
+    ``shipment_id``, ``supplier_id``, ``risk_level`` — computed from ``state``;
+    missing keys become None (never crash). ``extra_metadata`` (e.g. the
+    graph's ``default_metadata``) is merged on top. LangSmith picks these up
+    when ``LANGCHAIN_TRACING_V2=true``; the callback-based recorder in
+    ``tests/e2e`` reads them regardless.
+    """
+    thread_id = state.get("thread_id") or "unknown-thread"
+    metadata: dict[str, Any] = {
+        "thread_id": thread_id,
+        "shipment_id": state.get("shipment_id"),
+        "supplier_id": state.get("user_context", {}).get("supplier_id"),
+        "risk_level": state.get("risk_level"),
+    }
+    if extra_metadata:
+        metadata.update(extra_metadata)
+    return {"configurable": {"thread_id": thread_id}, "metadata": metadata}
+
+
 def build_top_level_graph(
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> CompiledStateGraph[SCAState]:
-    """Compile the top-level graph (Phase 3 wiring).
+    """Compile the top-level graph (Phase 3 wiring, Phase 4 tracing metadata).
 
     ``START -> ingest -> supervisor`` then the deterministic conditional edges:
     a safety-stock violation forces ``safety_stock_escalation`` (sets
@@ -213,7 +240,10 @@ def build_top_level_graph(
     ``execute`` (SI-1 side effects / rejection audit) and then ``responder``.
     All subgraphs share ``SCAState`` and are added directly as nodes (no wrapper
     state transformation). When ``checkpointer`` is provided the graph is
-    compiled with it (required for HITL interrupts to persist).
+    compiled with it (required for HITL interrupts to persist). ``metadata``,
+    when provided, is attached to the compiled graph as ``default_metadata``
+    (merge it into invocation configs via :func:`build_invocation_config`)
+    so tracing backends (LangSmith) and the local callback recorder can see it.
     """
     graph = StateGraph(SCAState)
     graph.add_node("ingest", build_ingest_subgraph())
@@ -256,4 +286,9 @@ def build_top_level_graph(
     )
     graph.add_edge("execute", "responder")
     graph.add_edge("responder", END)
-    return graph.compile(checkpointer=checkpointer)
+    compiled = graph.compile(checkpointer=checkpointer)
+    if metadata is not None:
+        # attached for tracing; merged into configs by build_invocation_config
+        compiled_any: Any = compiled
+        compiled_any.default_metadata = dict(metadata)
+    return compiled
