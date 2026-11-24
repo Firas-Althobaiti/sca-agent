@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -78,6 +78,10 @@ async def get_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
     ``ainvoke``. The in-memory saver is intentionally NOT offered here — it is
     allowed only inside ``tests/``.
 
+    Both branches call ``await saver.setup()`` so the checkpoint tables exist
+    before the first ``ainvoke``. ``setup()`` is idempotent (``CREATE TABLE IF
+    NOT EXISTS``), so calling this factory on every graph build is safe.
+
     - ``sqlite`` (default) -> ``AsyncSqliteSaver`` at ``SCA_CHECKPOINT_SQLITE_PATH``
     - ``postgres`` -> ``AsyncPostgresSaver`` over ``DATABASE_URL``
     """
@@ -86,13 +90,25 @@ async def get_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
         from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
         Path(settings.sca_checkpoint_sqlite_path).parent.mkdir(parents=True, exist_ok=True)
-        return AsyncSqliteSaver(aiosqlite.connect(settings.sca_checkpoint_sqlite_path))
+        sqlite_conn = await aiosqlite.connect(settings.sca_checkpoint_sqlite_path)
+        sqlite_saver = AsyncSqliteSaver(sqlite_conn)
+        await sqlite_saver.setup()
+        return cast("BaseCheckpointSaver[Any]", sqlite_saver)
+
     if settings.sca_checkpointer == "postgres":
         import psycopg
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from psycopg.rows import dict_row
 
         if not settings.database_url:
             raise ValueError("SCA_CHECKPOINTER=postgres requires DATABASE_URL to be set")
-        conn: Any = await psycopg.AsyncConnection.connect(settings.database_url)
-        return AsyncPostgresSaver(conn)
+        pg_conn = await psycopg.AsyncConnection.connect(
+            settings.database_url,
+            autocommit=True,
+            row_factory=dict_row,
+        )
+        pg_saver = AsyncPostgresSaver(pg_conn)
+        await pg_saver.setup()
+        return cast("BaseCheckpointSaver[Any]", pg_saver)
+
     raise ValueError(f"unknown sca_checkpointer: {settings.sca_checkpointer!r}")
