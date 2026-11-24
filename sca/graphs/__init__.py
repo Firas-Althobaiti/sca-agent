@@ -1,6 +1,7 @@
 """Top-level graph (supervisor + deterministic conditional edges) — blueprint §3."""
 
 from sca.graphs.top_level import (
+    build_invocation_config,
     build_top_level_graph,
     ingress,
     inventory_analyst,
@@ -13,6 +14,7 @@ from sca.graphs.top_level import (
 )
 
 __all__ = [
+    "build_invocation_config",
     "build_top_level_graph",
     "ingress",
     "inventory_analyst",
