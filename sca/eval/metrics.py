@@ -48,7 +48,7 @@ _T = TypeVar("_T")
 
 def load_cases(name: str) -> list[dict[str, Any]]:
     """Load ``sca/eval/gold/<name>_cases.jsonl`` (one JSON object per line)."""
-    path = GOLD_DIR / f"{name}_cases.jsonl"
+    path = GOLD_DIR / f"{name}.jsonl"
     cases: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
