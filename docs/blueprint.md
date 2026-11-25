@@ -131,20 +131,24 @@ map from the Phase 0 names):
 ```python
 class SCAState(TypedDict, total=False):
     messages: Annotated[list, operator.add]
-    thread_id: str                              # run/thread id (checkpointing, tracing)
-    shipment_id: str | None                     # optional shipment in focus
-    user_context: dict[str, Any]                # caller context; tenant at user_context["tenant_id"]
-    supplier_df: dict[str, Any]                 # S-1: orient="split"
-    inventory_snapshot: dict[str, Any]          # S-1: orient="split" (ERP inventory)
-    freight_quotes: list[dict[str, Any]]        # raw quote records (B-1 fetched_at)
-    disruption_signals: Annotated[list[dict], operator.add]      # S-2
-    data_freshness: dict[str, Any]              # per-source {source: {fetched_at, sla_met}} (B-1)
-    risk_level: Literal["low","medium","high","critical"]        # deterministic, risk subgraph
-    pending_actions: Annotated[list[dict], operator.add]         # SI-1: proposals only
-    approval_status: Literal["pending","approved","rejected","edited"] | None  # ONE value, not a list
-    executed_actions: Annotated[list[dict], operator.add]        # written only by execute.py post-approval
+    thread_id: str  # run/thread id (checkpointing, tracing)
+    shipment_id: str | None  # optional shipment in focus
+    user_context: dict[str, Any]  # caller context; tenant at user_context["tenant_id"]
+    supplier_df: dict[str, Any]  # S-1: orient="split"
+    inventory_snapshot: dict[str, Any]  # S-1: orient="split" (ERP inventory)
+    freight_quotes: list[dict[str, Any]]  # raw quote records (B-1 fetched_at)
+    disruption_signals: Annotated[list[dict], operator.add]  # S-2
+    data_freshness: dict[str, Any]  # per-source {source: {fetched_at, sla_met}} (B-1)
+    risk_level: Literal["low", "medium", "high", "critical"]  # deterministic, risk subgraph
+    pending_actions: Annotated[list[dict], operator.add]  # SI-1: proposals only
+    approval_status: (
+        Literal["pending", "approved", "rejected", "edited"] | None
+    )  # ONE value, not a list
+    executed_actions: Annotated[
+        list[dict], operator.add
+    ]  # written only by execute.py post-approval
     reasoning_view: NotRequired[dict[str, Any]]  # transient; S-4: summaries only
-    next_node: NotRequired[str]                  # supervisor routing decision
+    next_node: NotRequired[str]  # supervisor routing decision
 ```
 
 | Field | Reducer | Notes |

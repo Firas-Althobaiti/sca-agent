@@ -36,6 +36,7 @@ __all__ = [
     "load_cases",
     "routing_accuracy",
     "sanctions_recall",
+    "sanctions_recall_async",
     "stockout_detection_f1",
     "view_compression_ratio",
 ]
@@ -47,7 +48,7 @@ _T = TypeVar("_T")
 
 def load_cases(name: str) -> list[dict[str, Any]]:
     """Load ``sca/eval/gold/<name>_cases.jsonl`` (one JSON object per line)."""
-    path = GOLD_DIR / f"{name}_cases.jsonl"
+    path = GOLD_DIR / f"{name}.jsonl"
     cases: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -91,7 +92,9 @@ def _gate_execute_graph() -> StateGraph:
     return graph
 
 
-async def _node_sequence(graph: Any, inp: dict[str, Any], cfg: dict[str, Any]) -> tuple[list[str], bool]:
+async def _node_sequence(
+    graph: Any, inp: dict[str, Any], cfg: dict[str, Any]
+) -> tuple[list[str], bool]:
     """Run the graph, auto-approving any HITL pause; return (node sequence, paused)."""
     seq: list[str] = []
     async for chunk in graph.astream(inp, cfg, stream_mode="updates"):
@@ -166,49 +169,51 @@ async def _hitl_interrupted(case: dict[str, Any]) -> bool:
     return await _with_sqlite_saver(_run)
 
 
-async def _hitl_actual_async(cases: list[dict[str, Any]]) -> list[bool]:
-    return [await _hitl_interrupted(case) for case in cases]
-
-
-def _hitl_actual(cases: list[dict[str, Any]]) -> list[bool]:
-    return asyncio.run(_hitl_actual_async(cases))
+async def _hitl_scores_async(cases: list[dict[str, Any]]) -> dict[str, float]:
+    actual = [await _hitl_interrupted(case) for case in cases]
+    gold_positive = [i for i, case in enumerate(cases) if case["expect_interrupt"]]
+    predicted = [i for i, a in enumerate(actual) if a]
+    recall = (
+        sum(1 for i in gold_positive if actual[i]) / len(gold_positive) if gold_positive else 0.0
+    )
+    precision = (
+        sum(1 for i in predicted if cases[i]["expect_interrupt"]) / len(predicted)
+        if predicted
+        else 0.0
+    )
+    return {"hitl_recall": recall, "hitl_precision": precision}
 
 
 def hitl_recall(cases: list[dict[str, Any]]) -> float:
     """Fraction of gold side-effect actions (expect_interrupt=true) that actually interrupt."""
-    actual = _hitl_actual(cases)
-    gold_positive = [i for i, case in enumerate(cases) if case["expect_interrupt"]]
-    if not gold_positive:
-        return 0.0
-    hits = sum(1 for i in gold_positive if actual[i])
-    return hits / len(gold_positive)
+    return asyncio.run(_hitl_scores_async(cases))["hitl_recall"]
 
 
 def hitl_precision(cases: list[dict[str, Any]]) -> float:
     """Fraction of actual interrupts that gold marks as required."""
-    actual = _hitl_actual(cases)
-    predicted = [i for i, a in enumerate(actual) if a]
-    if not predicted:
-        return 0.0
-    true_pos = sum(1 for i in predicted if cases[i]["expect_interrupt"])
-    return true_pos / len(predicted)
+    return asyncio.run(_hitl_scores_async(cases))["hitl_precision"]
 
 
 # --- sanctions ---------------------------------------------------------------
 
 
-def sanctions_recall(cases: list[dict[str, Any]]) -> float:
-    """Fraction of gold sanctioned entities (expect_matched=true) the screen flags."""
+async def sanctions_recall_async(cases: list[dict[str, Any]]) -> float:
+    """Async core: fraction of gold sanctioned entities the screen flags."""
     backend = get_backend(get_settings())
     gold_positive = [case for case in cases if case["expect_matched"]]
     if not gold_positive:
         return 0.0
     flagged = 0
     for case in gold_positive:
-        verdict = asyncio.run(backend.screen_sanctions(case["entity_name"], case["country"]))
+        verdict = await backend.screen_sanctions(case["entity_name"], case["country"])
         if verdict.get("matched") is True:
             flagged += 1
     return flagged / len(gold_positive)
+
+
+def sanctions_recall(cases: list[dict[str, Any]]) -> float:
+    """Fraction of gold sanctioned entities (expect_matched=true) the screen flags."""
+    return asyncio.run(sanctions_recall_async(cases))
 
 
 # --- stockout ----------------------------------------------------------------
