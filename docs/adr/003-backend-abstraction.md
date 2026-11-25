@@ -25,12 +25,13 @@ Interface sketch (normative shape; concrete types land with the backend phase):
 
 ```python
 class ReadResult(TypedDict):
-    data: Any            # rows / records
+    data: Any  # rows / records
     fetched_at: datetime  # B-1: every read-only adapter returns fetched_at
 
 
 class DataBackend(Protocol):
     name: str
+
     # read-only adapters (all return ReadResult with fetched_at, B-1)
     def inventory(self, tenant_id: str) -> ReadResult: ...
     def suppliers(self, tenant_id: str) -> ReadResult: ...

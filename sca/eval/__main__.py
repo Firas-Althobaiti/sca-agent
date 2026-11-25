@@ -100,8 +100,15 @@ def _render(results: dict[str, float], console: Console) -> int:
         else:
             status, target_str = "[yellow]WARN[/yellow]", f"{target:.2f}"
         table.add_row(name, f"{value:.3f}", target_str, status)
-        rows.append((name, value, target, hard_fail, status.split("]")[1].split("[")[0]
-                     if "]" in status else "—"))
+        rows.append(
+            (
+                name,
+                value,
+                target,
+                hard_fail,
+                status.split("]")[1].split("[")[0] if "]" in status else "—",
+            )
+        )
 
     console.print(table)
 

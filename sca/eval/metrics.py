@@ -92,7 +92,9 @@ def _gate_execute_graph() -> StateGraph:
     return graph
 
 
-async def _node_sequence(graph: Any, inp: dict[str, Any], cfg: dict[str, Any]) -> tuple[list[str], bool]:
+async def _node_sequence(
+    graph: Any, inp: dict[str, Any], cfg: dict[str, Any]
+) -> tuple[list[str], bool]:
     """Run the graph, auto-approving any HITL pause; return (node sequence, paused)."""
     seq: list[str] = []
     async for chunk in graph.astream(inp, cfg, stream_mode="updates"):
