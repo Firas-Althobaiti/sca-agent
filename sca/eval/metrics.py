@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command
+from langgraph.types import Command, RunnableConfig
 
 from sca.clients import get_backend
 from sca.config import Settings, get_checkpointer, get_settings
@@ -47,7 +47,7 @@ _T = TypeVar("_T")
 
 
 def load_cases(name: str) -> list[dict[str, Any]]:
-    """Load ``sca/eval/gold/<name>_cases.jsonl`` (one JSON object per line)."""
+    """Load ``sca/eval/gold/<name>.jsonl`` (one JSON object per line; README filenames)."""
     path = GOLD_DIR / f"{name}.jsonl"
     cases: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -77,7 +77,7 @@ async def _responder(state: SCAState) -> dict[str, Any]:
     return {"messages": [{"role": "assistant", "content": "responder: eval done"}]}
 
 
-def _gate_execute_graph() -> StateGraph:
+def _gate_execute_graph() -> StateGraph[SCAState]:
     """Mini graph hitl_gate -> execute -> responder (production conditional edge)."""
     graph = StateGraph(SCAState)
     graph.add_node("hitl_gate", hitl_gate_node)
@@ -162,7 +162,7 @@ async def _hitl_interrupted(case: dict[str, Any]) -> bool:
             "risk_level": context.get("risk_level", "low"),
             "pending_actions": [case["action"]],
         }
-        cfg = {"configurable": {"thread_id": state["thread_id"]}}
+        cfg: RunnableConfig = {"configurable": {"thread_id": state["thread_id"]}}
         result = await graph.ainvoke(state, cfg)
         return "__interrupt__" in result
 
@@ -289,18 +289,19 @@ async def _idempotency_pass_async() -> bool:
             "risk_level": "low",
             "pending_actions": [action],
         }
-        cfg = {"configurable": {"thread_id": thread_id}}
+        cfg: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+        resume_cmd: Command[dict[str, Any]] = Command(resume={"status": "approved"})
         r1 = await graph.ainvoke(dict(state), cfg)
         if "__interrupt__" not in r1:
             return False
-        r2 = await graph.ainvoke(Command(resume={"status": "approved"}), cfg)
+        r2 = await graph.ainvoke(resume_cmd, cfg)
         if len(r2.get("executed_actions", [])) != 1:
             return False
         # duplicate resume: same thread, same input -> same idempotency key
         r3 = await graph.ainvoke(dict(state), cfg)
         if "__interrupt__" not in r3:
             return False
-        r4 = await graph.ainvoke(Command(resume={"status": "approved"}), cfg)
+        r4 = await graph.ainvoke(resume_cmd, cfg)
         executed = r4.get("executed_actions", [])
         return len(executed) == 1 and executed[-1]["status"] == "executed"
 

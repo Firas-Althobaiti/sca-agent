@@ -25,10 +25,10 @@ demo:
 	$(PY) -m sca.cli demo
 
 eval:
-	$(PY) -m sca.cli eval
+	$(PY) -m sca.eval
 
 seed:
-	$(PY) -m sca.cli seed
+	$(PY) scripts/seed_fixtures.py
 
 docs:
 	@echo "Normative docs: docs/blueprint.md, docs/adr/ (open in your editor)"
