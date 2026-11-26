@@ -120,7 +120,7 @@ def _render(results: dict[str, float], console: Console) -> int:
         "| Metric | Value | Target | Status |",
         "|---|---|---|---|",
     ]
-    for name, value, target, hard_fail, status in rows:
+    for name, value, target, _hard_fail, status in rows:
         target_str = "—" if target is None else f"{target:.2f}"
         lines.append(f"| {name} | {value:.3f} | {target_str} | {status} |")
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
