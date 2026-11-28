@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from sca.config import Settings, get_settings
 
@@ -68,5 +69,5 @@ def test_get_settings_is_cached() -> None:
 
 
 def test_settings_validation_error_on_bad_literal() -> None:
-    with pytest.raises(Exception):  # pydantic ValidationError
+    with pytest.raises(ValidationError):
         Settings(sca_backend="invalid")  # type: ignore[arg-type]
