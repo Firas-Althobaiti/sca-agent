@@ -33,6 +33,17 @@ normative architecture lives in `docs/blueprint.md`; decisions live in
 - Deterministic rules: exhaustive branch coverage.
 - Integration: mock at HTTP boundary only.
 - HITL Test C (idempotency) is a hard gate.
+## Testing — CI environment isolation
+
+The CI `test` job sets `SCA_CHECKPOINTER=postgres` and `DATABASE_URL` at the
+job level (for Postgres integration tests). Any unit test that asserts a
+**code default** must clear those env vars first, or it will pass locally
+and fail only in CI.
+
+Pattern: use a module-level `autouse` fixture that iterates over a
+`_CI_ENV_VARS` tuple with `monkeypatch.delenv(..., raising=False)`, then
+calls `get_settings.cache_clear()`. Never rely on the ambient environment
+in unit tests.
 
 ## Git
 - Conventional Commits.
