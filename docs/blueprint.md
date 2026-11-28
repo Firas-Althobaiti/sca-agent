@@ -173,6 +173,84 @@ append-only audit trail (SI-1). Downstream consumers (`hitl_gate`, `execute`)
 select the latest proposal via `pending_actions[-1]`. No Phase 0 symbol was
 renamed. See HANDOFF.md, Phase 1 / Decisions.
 
+## 8.6 Deterministic guardrails
+
+All guardrail decisions are pure functions in `sca/guardrails/rules.py` — no
+LLM, no network (C-1: any change to this module reruns the routing + trace
+suites):
+
+- `check_safety_stock(snapshot, safety_days)` — True when any SKU's
+  `days_of_cover` (`(on_hand + in_transit - committed) / daily_demand`, `inf`
+  when demand is 0) is below `SCA_SAFETY_STOCK_DAYS` (default 21).
+- `check_supplier_concentration(supplier_df, threshold)` — True when any
+  supplier's `share` >= `SCA_SUPPLIER_CONCENTRATION_THRESHOLD` (default 0.40);
+  an empty frame is not a violation.
+- `check_data_staleness(freshness, sla_minutes)` — True when data is older
+  than `SCA_DATA_STALENESS_SLA_MINUTES` (default 15); unknown fails safe.
+- `compute_risk_level(signals)` — `critical` if any severity >= 0.9 or the
+  score >= 2.0; `high` if >= 1.2; `medium` if >= 0.5; otherwise `low`.
+
+## 8.7 HITL trigger policy
+
+`sca/guardrails/hitl.py::should_interrupt` decides, fail-safe, whether the
+latest proposal (`pending_actions[-1]`, Phase 1 option B) must pause: a
+side-effecting `action_type` (`switch_supplier` / `create_purchase_order` /
+`adjust_safety_stock`), `confidence` below `SCA_HITL_CONFIDENCE_FLOOR`
+(default 0.75), a supplier-concentration violation, or `risk_level ==
+"critical"`. `sca/nodes/hitl_gate.py` calls `interrupt(payload)`; the
+operator resumes with `{"status": "approved" | "rejected" | "edited",
+"edits": ...}`. `sca/nodes/execute.py` is the only side-effect call site
+(SI-1, ADR-002) and is idempotent per `sha256(thread_id +
+canonical_json(action))`; rejections are audited without touching the
+side-effect tool.
+
+## 8.8 Checkpoint durability
+
+`sca/config.py::get_checkpointer(settings)` is async on purpose (the async
+savers bind to the running event loop) and calls `await saver.setup()`:
+`sqlite` (default) -> `AsyncSqliteSaver` over an aiosqlite connection at
+`SCA_CHECKPOINT_SQLITE_PATH`; `postgres` -> `AsyncPostgresSaver` over
+`DATABASE_URL` with `psycopg.rows.dict_row`. `MemorySaver` is used only in
+tests and in the eval harness — eval does not test durability; the
+dedicated tests are `tests/integration/test_checkpointer_sqlite.py` (real
+file, two saver connections) and `tests/integration/test_checkpointer_postgres.py`
+(skipped without `DATABASE_URL`, exercised by the CI `test` job).
+
+## 8.9 Backend abstraction (ADR-003)
+
+Nodes never call HTTP directly; they use a `DataBackend` protocol
+(`sca/clients/base.py`) obtained via `sca.clients.get_backend(settings)`:
+`SCA_BACKEND=mock` -> `MockBackend` over the static JSON fixtures in
+`sca/clients/fixtures/`; `live` -> `LiveBackend` composing the HTTP clients
+(`sca/clients/erp.py`, `freight.py`, `sanctions.py`, risk). Every read-only
+record carries `fetched_at` (B-1).
+
+## 8.10 Evaluation harness
+
+`sca/eval/metrics.py` exposes seven metrics — `routing_accuracy`,
+`hitl_recall`, `hitl_precision`, `sanctions_recall`, `stockout_detection_f1`,
+`view_compression_ratio`, `idempotency_pass` (HITL Test C, hard gate) — plus
+`load_cases`. Gold datasets live in `sca/eval/gold/` (`routing.jsonl`,
+`hitl.jsonl`, `sanctions.jsonl`, `stockout.jsonl`), curated per the binding
+rules in `sca/eval/gold/README.md` (≥50 records per dataset, six keys per
+record, synthetic data only, never auto-generated from agent output).
+`python -m sca.eval` (`make eval`) prints the metric table, writes
+`artifacts/eval_report.md`, and exits 1 on any hard-fail miss; targets are in
+`sca/eval/__main__.py::TARGETS`. `routing_accuracy` is report-only until
+Phase 5 replaces the supervisor stub with a real router.
+
+## 8.11 Deployment posture
+
+`docker/` and `k8s/` land with Phase 5. No CPU-based HPA rule; workers set
+`terminationGracePeriodSeconds >= 120` (M-1). Autonomy is progressive:
+`full_hitl` now, calibrated automation later — never silent execution (SI-1).
+
+## 8.12 Change control
+
+The normative invariants — SI-1, S-1..S-4, C-1, M-1, B-1, CI-1 (index in §12)
+— may only change through an ADR plus an explicit gate reopening; see
+`docs/adr/` and the per-phase Decisions in `HANDOFF.md`.
+
 ## 9. Observability, evaluation, and operations
 
 - **Logging**: structlog; single-line JSON in production (`SCA_ENV=production`),

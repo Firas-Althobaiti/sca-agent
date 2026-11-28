@@ -15,10 +15,11 @@ import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, RunnableConfig
+from langgraph.types import Command
 
 from sca.clients import get_backend
 from sca.config import Settings, get_checkpointer, get_settings
@@ -290,15 +291,15 @@ async def _idempotency_pass_async() -> bool:
             "pending_actions": [action],
         }
         cfg: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-        resume_cmd: Command[dict[str, Any]] = Command(resume={"status": "approved"})
-        r1 = await graph.ainvoke(dict(state), cfg)
+        resume_cmd: Command[Any] = Command(resume={"status": "approved"})
+        r1 = await graph.ainvoke(cast("SCAState", dict(state)), cfg)
         if "__interrupt__" not in r1:
             return False
         r2 = await graph.ainvoke(resume_cmd, cfg)
         if len(r2.get("executed_actions", [])) != 1:
             return False
         # duplicate resume: same thread, same input -> same idempotency key
-        r3 = await graph.ainvoke(dict(state), cfg)
+        r3 = await graph.ainvoke(cast("SCAState", dict(state)), cfg)
         if "__interrupt__" not in r3:
             return False
         r4 = await graph.ainvoke(resume_cmd, cfg)

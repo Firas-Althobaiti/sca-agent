@@ -48,11 +48,16 @@ sca-agent/
 ├── HANDOFF.md                       # per-phase handoff log (## Phase N — Handoff)
 ├── pyproject.toml
 ├── Makefile
+├── mkdocs.yml                       # docs site (make docs-build; Pages via docs.yml)
 ├── .env.example
 ├── .gitignore
 ├── .pre-commit-config.yaml
 ├── conftest.py                      # pytest bootstrap (repo root on sys.path)
 ├── docs/
+│   ├── index.md                     # docs site home (mkdocs)
+│   ├── quickstart.md
+│   ├── architecture.md
+│   ├── eval-methodology.md
 │   ├── blueprint.md                 # normative architecture blueprint
 │   └── adr/
 │       ├── 001-graph-topology.md
@@ -102,7 +107,7 @@ sca-agent/
 │   │   ├── hitl_gate.py             # deterministic HITL interrupt node (ADR-002)
 │   │   └── execute.py               # SI-1: only side-effect call site (idempotent)
 │   ├── tools/                       # (later phase) tool inventory (blueprint §6)
-│   ├── cli/                         # (later phase) typer app; make demo/eval/seed
+│   ├── cli/                         # (later phase) typer app
 │   ├── api/                         # FastAPI app; HITL approvals surface
 │   │   ├── __init__.py
 │   │   ├── app.py                   # create_app(); checkpointer built in lifespan
@@ -111,12 +116,25 @@ sca-agent/
 │   │       └── approvals.py         # GET /approvals/pending; POST /approvals/{id}/resume
 │   └── eval/
 │       ├── __init__.py
+│       ├── metrics.py               # offline metrics over the gold datasets
+│       ├── __main__.py              # python -m sca.eval (make eval)
 │       └── gold/                    # gold datasets (data + docs, not a package)
-│           └── README.md            # curation rules for the four gold datasets
+│           ├── README.md            # curation rules for the four gold datasets
+│           ├── routing.jsonl
+│           ├── hitl.jsonl
+│           ├── sanctions.jsonl
+│           └── stockout.jsonl
+├── scripts/
+│   ├── demo.py                      # make demo (offline, mock backend)
+│   └── seed_fixtures.py             # make seed (fixtures are static; reports location)
 ├── tests/
 │   ├── unit/                        # pytest unit suites (pytest-asyncio)
-│   └── integration/                 # subgraph + HTTP-boundary (respx) suites
+│   ├── integration/                 # subgraph + HTTP-boundary (respx) + checkpointer suites
+│   └── e2e/                         # trace-structure tests (CI-1)
+│       ├── baselines/route_path.json
+│       └── test_trace_structure.py
 └── .github/
     └── workflows/
-        └── ci.yml
+        ├── ci.yml
+        └── docs.yml                 # mkdocs build + GitHub Pages deploy on main
 ```
