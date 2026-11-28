@@ -1,31 +1,67 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-
-permissions:
-  contents: read
-
+on: [push, pull_request]
 jobs:
-  lint-type-test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - name: Install dependencies
-        run: uv sync --extra dev
-      - name: Lint
-        run: uv run ruff check .
-      - name: Format check
-        run: uv run black --check .
-      - name: Type check
-        run: uv run mypy sca/schemas --strict
-      - name: Tests
-        run: uv run pytest -q
-      # TODO(later phases): coverage gate (>=80% on sca/schemas, sca/guardrails,
-      # sca/nodes), ADR presence check, docs build, eval gate against the four
-      # gold datasets, e2e trace comparison (CI-1).
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev,postgres,eval,docs]"
+      - run: ruff check .
+      - run: black --check .
+  type:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev,postgres,eval,docs]"
+      - run: mypy sca --strict
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sca
+          POSTGRES_PASSWORD: sca
+          POSTGRES_DB: sca
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://sca:sca@localhost:5432/sca
+      SCA_CHECKPOINTER: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python-version }}"}
+      - run: pip install -e ".[dev,postgres,eval,docs]"
+      - run: pytest tests/ -q
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]"
+      - run: python scripts/demo.py
+      - run: test -f artifacts/demo_report.md
+      - run: test -f artifacts/demo_state.json
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev,eval]"
+      - run: python -m sca.eval
+      - uses: actions/upload-artifact@v4
+        with: {name: eval-report, path: artifacts/eval_report.md}

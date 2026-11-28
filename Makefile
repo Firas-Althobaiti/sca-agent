@@ -22,7 +22,7 @@ cov:
 
 # The targets below activate as their phases land (see HANDOFF.md):
 demo:
-	$(PY) -m sca.cli demo
+	$(PY) scripts/demo.py
 
 eval:
 	$(PY) -m sca.eval

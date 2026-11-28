@@ -1,0 +1,20 @@
+site_name: sca-agent
+site_description: >-
+  LangGraph supply-chain agent: ingests ERP/freight/risk data, assesses
+  disruption risk deterministically, and proposes (never executes) actions
+  behind human approval.
+theme:
+  name: material
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Architecture: architecture.md
+  - Blueprint: blueprint.md
+  - Eval methodology: eval-methodology.md
+  - ADR-001 Graph topology: adr/001-graph-topology.md
+  - ADR-002 Side-effect isolation: adr/002-side-effect-isolation.md
+  - ADR-003 Backend abstraction: adr/003-backend-abstraction.md
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true

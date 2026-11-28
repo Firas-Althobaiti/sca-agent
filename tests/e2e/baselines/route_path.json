@@ -1,0 +1,40 @@
+{
+  "safety_stock_breach_forced_path": [
+    "LangGraph",
+    "hitl_gate",
+    "ingest",
+    "inventory",
+    "logistics",
+    "normalize",
+    "plan",
+    "risk",
+    "route_after_supervisor",
+    "safety_stock_escalation",
+    "supervisor",
+    "supplier"
+  ],
+  "normal_pipeline": [
+    "LangGraph",
+    "ingest",
+    "responder",
+    "route_after_supervisor",
+    "supervisor"
+  ],
+  "hitl_interrupt_resume": [
+    "LangGraph",
+    "execute",
+    "hitl_gate",
+    "ingest",
+    "inventory",
+    "logistics",
+    "normalize",
+    "plan",
+    "responder",
+    "risk",
+    "route_after_hitl",
+    "route_after_supervisor",
+    "safety_stock_escalation",
+    "supervisor",
+    "supplier"
+  ]
+}

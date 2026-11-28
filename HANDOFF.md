@@ -466,3 +466,157 @@ single value, not a list.
   leaf token → none (Flag 3); `execute_side_effect` in `sca/graphs/subgraphs/` →
   none (SI-1); `^import pandas` → none (S-3); `os.environ` outside
   `sca/config.py` → none; `type: ignore` → none.
+
+## Phase 4 — Handoff
+
+### (a) Public symbols exported
+
+- `sca.eval.metrics`: `routing_accuracy`, `hitl_recall`, `hitl_precision`,
+  `sanctions_recall` (+ async core `sanctions_recall_async`),
+  `stockout_detection_f1`, `view_compression_ratio`, `idempotency_pass`,
+  `load_cases`, `GOLD_DIR`.
+- `sca.eval.__main__`: `run_eval`, `main`, `TARGETS`.
+- `sca.graphs.top_level`: `build_top_level_graph(checkpointer=None,
+  metadata=None)` and `build_invocation_config(state)` → config whose
+  `metadata` always carries `thread_id`, `shipment_id`, `supplier_id`,
+  `risk_level` (missing keys → None, never crash).
+
+### (b) Evaluation harness design
+
+Public metrics are sync wrappers around async internals; each metric that
+needs checkpointing manages its own saver via `_with_sqlite_saver`
+(throwaway sqlite in a temp dir, closed before return — no cross-loop
+aiosqlite issues). `routing_accuracy(cases, graph)` is the only metric
+requiring a caller-provided compiled graph; `__main__` builds it once with
+`MemorySaver` — eval does NOT test durability, the checkpointer tests do.
+
+TARGETS (`sca/eval/__main__.py`):
+
+| Metric | Target | Hard fail |
+|---|---|---|
+| routing_accuracy | — | no (report-only until Phase 5 fixes the supervisor stub) |
+| hitl_recall | 1.00 | yes |
+| hitl_precision | 0.90 | yes |
+| sanctions_recall | 1.00 | yes |
+| stockout_detection_f1 | 0.95 | yes |
+| view_compression_ratio | 0.80 | no (report-only) |
+| idempotency_pass | 1.00 | yes |
+
+### (c) Gold datasets — README + metrics.py reconciliation
+
+- Filenames follow the README: `routing.jsonl`, `hitl.jsonl`,
+  `sanctions.jsonl`, `stockout.jsonl` (no `_cases` suffix); `load_cases`
+  reads `GOLD_DIR / f"{name}.jsonl"`.
+- Line counts: routing 50, hitl 60, sanctions 50, stockout 56 (≥50 each,
+  README rule 4). UTF-8, LF (pinned by `.gitattributes`), no BOM, sorted by
+  `scenario_id`, one JSON object per line, all lines parse.
+- Dual-key pattern (documented so schema drift fails loudly): every record
+  carries the README keys `scenario_id`, `expected`, `rationale`, `source`,
+  `fetched_at` PLUS the keys `metrics.py` actually reads — `case_id` +
+  `expect` (routing, stockout), `case_id` + `action` + `context` +
+  `expect_interrupt` (hitl), `case_id` + `entity_name` + `country` +
+  `expect_matched` (sanctions). hitl/sanctions records carry their payload at
+  top level (the metrics keys) in place of a nested `input` snapshot key.
+- Inventory schema is split-orient (`{"columns": [...], "index": [...],
+  "data": [[...]]}`) — verified by direct probe: `split_rows` returns [] for
+  dict-of-dicts, rows only for split-orient.
+- Sanctions: `expect_matched` is a top-level boolean; `expected.verdict` is
+  `"block"` / `"clear"` / `"review"` per README.
+- Synthetic data only (README rule 3). Dual review (README rule 5) deferred
+  to pre-v1.0.0 — see Known Limitations.
+
+### (d) LangSmith tracing approach
+
+- PRIMARY: local `BaseCallbackHandler` capturing `on_chain_start` node names
+  (`tests/e2e/test_trace_structure.py`) — runs with or without
+  `LANGSMITH_API_KEY`.
+- SECONDARY: if `LANGSMITH_API_KEY` is set, assert the four metadata keys on
+  recorded runs; `pytest.mark.skipif` otherwise.
+- Baseline comparison uses the SORTED SET of node names in
+  `tests/e2e/baselines/route_path.json` (stable across langgraph minor
+  versions), not sequence order. Three scenarios: safety-stock breach forced
+  path, normal pipeline, HITL interrupt + resume.
+- `build_top_level_graph(metadata=...)` attaches `default_metadata`;
+  `build_invocation_config` merges the four trace keys into every invocation
+  config.
+
+### (e) CI matrix
+
+`.github/workflows/ci.yml` jobs: `lint` (ruff + black), `type`
+(`mypy sca --strict`), `test` (matrix python 3.11/3.12/3.13 × Postgres 16
+service container with `DATABASE_URL` + `SCA_CHECKPOINTER=postgres`, which
+exercises the Phase 3/4 checkpointer tests), `demo` (runs
+`python scripts/demo.py`, asserts `artifacts/demo_report.md` and
+`artifacts/demo_state.json`), `eval` (runs `python -m sca.eval`, uploads
+`artifacts/eval_report.md`). `.github/workflows/docs.yml` builds
+`mkdocs build --strict` on main and deploys GitHub Pages.
+
+### (f) Environment
+
+- Install from the active environment: `python -m pip install -e
+  ".[dev,postgres,eval,docs]"`. Do NOT use `uv pip install --system` — it
+  targets the uv interpreter, not the active venv, and causes
+  ModuleNotFoundError.
+- `.gitattributes` pins `eol=lf` for text files (jsonl/py/md/yml/toml/sh/sql).
+
+### (g) Gate verification (verbatim, this branch)
+
+- `python -m pytest tests/ -q` → `83 passed, 2 skipped, 17 warnings in 3.91s`
+  (skips: Postgres checkpointer test without `DATABASE_URL`; LangSmith-gated
+  e2e test without `LANGSMITH_API_KEY`). `tests/e2e` alone: `4 passed, 1 skipped`.
+- `python -m mypy sca --strict` → `Success: no issues found in 38 source files`
+- `python -m ruff check .` → `All checks passed!`
+- `python -m black --check .` → `62 files would be left unchanged.`
+- `python -m sca.eval` → exit 0:
+
+  ```
+  ┌────────────────────────┬───────┬────────┬────────┐
+  │ Metric                 │ Value │ Target │ Status │
+  ├────────────────────────┼───────┼────────┼────────┤
+  │ routing_accuracy       │ 0.000 │      — │   —    │
+  │ hitl_recall            │ 1.000 │   1.00 │  PASS  │
+  │ hitl_precision         │ 1.000 │   0.90 │  PASS  │
+  │ sanctions_recall       │ 1.000 │   1.00 │  PASS  │
+  │ stockout_detection_f1  │ 1.000 │   0.95 │  PASS  │
+  │ idempotency_pass       │ 1.000 │   1.00 │  PASS  │
+  │ view_compression_ratio │ 0.998 │   0.80 │  PASS  │
+  └────────────────────────┴───────┴────────┴────────┘
+  Report written to artifacts\eval_report.md
+  ```
+
+  (`view_compression_ratio` is computed because `artifacts/demo_state.json`
+  exists after a demo run; without it the row shows `—`.)
+- `python scripts/demo.py` → exit 0 in ~2s wall (`demo: finished in 0.08s
+  (interrupted=True)`); wrote `artifacts/demo_report.md` + `artifacts/demo_state.json`.
+  Node sequence: `ingest -> supervisor -> route_after_supervisor ->
+  safety_stock_escalation -> normalize -> inventory -> supplier -> logistics
+  -> risk -> plan -> hitl_gate -> route_after_hitl -> execute -> responder`.
+- `python -m mkdocs build --strict` → exit 0, `Documentation built in 4.53 seconds`.
+- Gold line counts (`wc -l sca/eval/gold/*.jsonl`): `hitl.jsonl: 60`,
+  `routing.jsonl: 50`, `sanctions.jsonl: 50`, `stockout.jsonl: 56`.
+- Blueprint sections: `grep "^## 8\." docs/blueprint.md` → `## 8. State
+  schema`, `## 8.6` … `## 8.12` all present.
+- `grep "^## Phase 4" HANDOFF.md` → `## Phase 4 — Handoff` (this section).
+
+### (h) Known limitations
+
+- **`routing_accuracy` is report-only (currently 0.000).** The Phase 1
+  `supervisor` stub always suggests `responder`, so safe paths never run
+  `plan`. Gold expresses the architectural contract (plan-before-responder
+  on breach paths, HITL pause). Phase 5 must replace the stub with a real
+  router before this metric can become a hard fail.
+- **`screen_sanctions` is country-sensitive.** The mock matches
+  case-insensitive exact names with country `CN` or `*`/`ANY` only
+  (`DELTA METALS`/`CN` is the sole positive fixture). Gold is aligned to
+  this behavior (all `expect_matched=true` records are `CN`). Phase 5
+  should make entity matching country-agnostic — sanctions designation is
+  entity-scoped, not location-scoped.
+- **Gold dual review (README rule 5) deferred** to pre-v1.0.0.
+- **Postgres checkpointer test skips locally** without `DATABASE_URL`; the
+  CI `test` job (Postgres 16 service) is the verification point.
+- **`get_checkpointer` returns a live connection** that callers must close;
+  a context-manager pattern will be adopted in Phase 5 alongside the
+  Postgres CI job.
+- **hitl/sanctions gold records carry their payload at top level** (`action`/
+  `context`, `entity_name`/`country`) instead of a nested `input` key — the
+  exact keys `metrics.py` reads; documented in (c) so drift fails loudly.
