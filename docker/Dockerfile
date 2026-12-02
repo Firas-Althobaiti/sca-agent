@@ -1,32 +1,46 @@
-# syntax=docker/dockerfile:1
-# Multi-stage build for sca-agent (Phase 5, Step 1).
-#
-# Stage 1 (builder): install the project with its production extras.
-# The repo does not commit a uv.lock yet, so dependencies are installed with
-# pip into a target directory. When a uv.lock lands, switch the install line to:
-#   RUN pip install --no-cache-dir uv \
-#       && uv sync --frozen --no-dev --extra postgres --extra eval --python /usr/local/bin/python
-FROM python:3.12-slim AS builder
-WORKDIR /build
-COPY pyproject.toml README.md ./
-COPY sca ./sca
-RUN pip install --no-cache-dir --target=/opt/sca-venv ".[postgres,eval]"
+# Multi-stage Dockerfile for sca-agent.
+# Verified 2026-12-02: no uv.lock committed -> use pip; no curl in slim -> use urllib.
 
-# Stage 2 (runtime): slim image, non-root user `sca` (uid 1000), healthcheck.
-FROM python:3.12-slim AS runtime
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/opt/sca-venv \
-    PATH=/opt/sca-venv/bin:$PATH
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 1000 sca
-WORKDIR /app
-COPY --from=builder /opt/sca-venv /opt/sca-venv
+# ── Builder ──────────────────────────────────────────────────────────────
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# build-essential covers any sdist-only dep (e.g., edge pydantic-core)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy manifests + source (README required: pyproject references it)
+COPY pyproject.toml README.md ./
 COPY sca/ ./sca/
-RUN chown -R sca:sca /app
+
+# Install into a portable venv the runtime stage will copy.
+# Non-editable install: sca lands in site-packages, runtime needs no source copy.
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --upgrade pip \
+    && /opt/venv/bin/pip install ".[postgres,eval]"
+
+# ── Runtime ──────────────────────────────────────────────────────────────
+FROM python:3.12-slim AS runtime
+
+RUN groupadd --gid 1000 sca \
+    && useradd --uid 1000 --gid sca --shell /bin/bash --create-home sca
+
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
 USER sca
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+
+# python:3.12-slim has no curl -- use urllib (raises on non-2xx -> non-zero exit)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+
 CMD ["uvicorn", "sca.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

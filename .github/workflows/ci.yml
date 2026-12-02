@@ -65,3 +65,35 @@ jobs:
       - run: python -m sca.eval
       - uses: actions/upload-artifact@v4
         with: {name: eval-report, path: artifacts/eval_report.md}
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -f docker/Dockerfile -t sca-agent:ci .
+
+      - name: Smoke-test /health
+        run: |
+          docker run -d --name sca-smoke -p 8000:8000 \
+            -e SCA_BACKEND=mock \
+            -e SCA_LLM=mock \
+            -e SCA_CHECKPOINTER=sqlite \
+            -e SCA_CHECKPOINT_SQLITE_PATH=/tmp/checkpoints.db \
+            sca-agent:ci
+          echo "Waiting for /health..."
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/health; then
+              echo
+              echo "Health check OK after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Health check failed after 30s"
+          docker logs sca-smoke
+          exit 1
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f sca-smoke || true    
