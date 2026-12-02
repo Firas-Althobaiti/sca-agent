@@ -620,3 +620,110 @@ exercises the Phase 3/4 checkpointer tests), `demo` (runs
 - **hitl/sanctions gold records carry their payload at top level** (`action`/
   `context`, `entity_name`/`country`) instead of a nested `input` key — the
   exact keys `metrics.py` reads; documented in (c) so drift fails loudly.
+
+## Phase 5 — Handoff
+
+### (a) Pre-requisite fixes (closes Phase 4 known limitations)
+
+- **Supervisor routing** — `sca/graphs/top_level.py` now routes the safe
+  path through `normalize → … → plan → hitl_gate → responder`. `plan` runs
+  on every path. `routing_accuracy` is back to hard-fail (target 1.00) and
+  currently reads **1.000**.
+  - Supporting change (deviation from the brief's literal edit list, required
+    to make the brief's stated behavior true): `sca/graphs/subgraphs/ingest.py`
+    now treats a caller-seeded `inventory_snapshot` as an authoritative probe
+    snapshot and skips backend fixture fetch (previously ingest unconditionally
+    overwrote `supplier_df`/`disruption_signals`, so seeded "safe" gold inputs
+    still paused at `hitl_gate` via fixture concentration/risk — probed and
+    confirmed before the change). Unseeded runs (demo, API) fetch all five
+    sources unchanged. `tests/e2e/baselines/route_path.json` re-pinned for the
+    new normal-pipeline node set (CI-1).
+- **Sanctions country-agnostic** — `sca/clients/mock.py::screen_sanctions`
+  matches on the normalized entity name only (country accepted, never
+  filters). `sanctions_recall` = **1.000**. Gold `sanctions.jsonl` regenerated
+  via a throwaway script (deleted after): 25 positives (`DELTA METALS` ×
+  CN/HK/US/DE/JP) + 25 negatives (`ACME SUPPLIES` / `NORTHWIND TRADERS` /
+  `RANDOM NAME` × same countries), each with README keys (`scenario_id`,
+  `expected`, `rationale`, `source`, `fetched_at`) and metrics keys
+  (`case_id`, `expect_matched`, `expected.verdict`), sorted by `scenario_id`.
+
+### (b) Deployment artifacts
+
+- `docker/Dockerfile` — multi-stage, non-root `sca` (uid 1000), `/health`
+  HEALTHCHECK via curl, `CMD ["uvicorn", "sca.api.main:app", ...]`.
+  No `uv.lock` is committed, so the builder stage uses
+  `pip install --target=/opt/sca-venv ".[postgres,eval]"` (the uv-sync branch
+  is documented in a comment for when a lockfile lands).
+- `docker-compose.yml` — Postgres 16 + agent service (validated YAML; env
+  `DATABASE_URL`/`SCA_CHECKPOINTER=postgres`/`SCA_BACKEND=mock`/`SCA_LLM=mock`).
+- `k8s/helm/sca-agent/` — API + worker Deployments, ClusterIP Service,
+  HPA on `pending_runs_total` (NOT CPU), `terminationGracePeriodSeconds: 120`
+  on workers (rendered literally, greppable), ConfigMap + Secret
+  (`stringData` DATABASE_URL with a fail-fast placeholder host).
+- `docs/runbook-pilot.md` — autonomy levels, promotion, rollback, incident
+  response, drills; linked from `docs/index.md`, `mkdocs.yml` nav, README.
+- `tests/integration/test_graceful_shutdown.py` — HITL pause survives
+  saver close, resumes against a NEW saver on the same file, idempotency key
+  preserved. Passes locally without Docker/Kubernetes; picked up by the CI
+  `test` job (`pytest tests/`) unchanged.
+- `sca/api/app.py` gained `GET /health` (`{"status","checkpointer","graph_compiled"}`);
+  `sca/api/main.py` is the uvicorn entrypoint alias.
+- `Makefile` — `pilot-check`, `docker-build`, `up`, `down` (with helm /
+  kubeconform / docker install instructions in the header comments).
+
+### (c) Version
+
+- `pyproject.toml` version 1.0.0, `sca.__version__` 1.0.0 (`test_state.py`
+  pin updated), `CHANGELOG.md` seeded (`[Unreleased]` empty, `[1.0.0] —
+  2026-12-02`). README gained a Deployment section + layout entries.
+- No `git tag` — the tag is cut by the release process.
+
+### (d) Gate verification (verbatim, working dir `C:\Users\Firas\sca-agent`,
+Python 3.14.9, helm v3.16.4 + kubeconform v0.6.7; `Select-String` lines run as
+grep equivalents — PowerShell is not the shell here)
+
+- `python -m pytest tests/ -q` → `83 passed, 2 skipped, 17 warnings in 3.01s` (exit 0)
+  (skips: Postgres checkpointer test without `DATABASE_URL`; LangSmith-gated e2e test)
+- `python -m mypy sca --strict` → `Success: no issues found in 39 source files`
+- `python -m ruff check .` → `All checks passed!`
+- `python -m black --check .` → `64 files would be left unchanged.`
+- `python -m sca.eval` → exit 0, table: `routing_accuracy 1.000 PASS (target 1.00)`,
+  `hitl_recall 1.000`, `hitl_precision 1.000`, `sanctions_recall 1.000`,
+  `stockout_detection_f1 1.000`, `idempotency_pass 1.000`,
+  `view_compression_ratio 0.998`; report written to `artifacts\eval_report.md`
+- `python scripts/demo.py` → exit 0, `demo: finished in 0.03s (interrupted=True)`,
+  wrote `artifacts/demo_report.md` + `artifacts/demo_state.json`
+- `python -m mkdocs build --strict` → exit 0, `Documentation built in 2.61 seconds`
+- `pytest tests/integration/test_graceful_shutdown.py -q` → `1 passed`
+- `helm lint k8s/helm/sca-agent/` → `1 chart(s) linted, 0 chart(s) failed` (exit 0)
+- `helm template sca-agent k8s/helm/sca-agent/ | kubeconform -strict -summary -` →
+  `6 resources found parsing stdin - Valid: 6, Invalid: 0, Errors: 0, Skipped: 0` (exit 0)
+- `grep -ri "cpu" k8s/helm/sca-agent/templates/hpa.yaml` → no matches (exit 1)
+- `grep -rn "terminationGracePeriodSeconds: 120" k8s/helm/sca-agent/` →
+  `templates/deployment-worker.yaml:23` (+ values.yaml default/comment)
+- `grep -n "^## " docs/runbook-pilot.md` → sections 1–5 present
+- `grep -n "^## \[1\.0\.0\]" CHANGELOG.md` → `10:## [1.0.0] — 2026-12-02`
+- `grep -n "^version" pyproject.toml` → `7:version = "1.0.0"`
+- `grep -n "__version__" sca/__init__.py` → `10:__version__ = "1.0.0"`
+- `docker build -f docker/Dockerfile -t sca-agent:dev .` → **NOT RUN on this
+  host: no docker binary, no Docker Desktop, and WSL has no installed
+  distros, so no daemon exists here.** The image build + `docker compose up`
+  acceptance must run on a machine with Docker (CI or a dev workstation).
+  Statically verified instead: compose YAML parses (services `agent` +
+  `postgres`, volume `sca-pgdata`, `depends_on: service_healthy`);
+  `sca.api.main:app` imports; `GET /health` returns
+  `{"status": "ok", "checkpointer": "sqlite", "graph_compiled": true}` via
+  TestClient; `.dockerignore` excludes tests/docs/artifacts/caches.
+
+### (e) Known Limitations carried to 1.1.0
+
+- Gold dual-review (README rule 5) deferred.
+- `get_checkpointer` returns a live connection; context-manager pattern
+  planned for 1.1.0.
+- Postgres checkpointer test is CI-only (skipped locally without
+  `DATABASE_URL`).
+- Docker build / compose up not exercised in this environment (no Docker
+  daemon on the Windows container); verify on a Docker-enabled host.
+- Phase 2 latent reducer accumulation (append-only channels re-applied at
+  subgraph boundaries in full pipeline runs) remains documented and out of
+  scope.

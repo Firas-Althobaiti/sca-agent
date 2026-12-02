@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sca-agent"
-version = "0.1.0"
+version = "1.0.0"
 description = "LangGraph supply-chain agent: ingests ERP/freight/risk data, assesses disruption risk, and proposes (never executes) replenishment, supplier-switch, and PO actions behind human approval."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -59,12 +59,18 @@ class MockBackend:
         ]
 
     async def screen_sanctions(self, entity_name: str, country: str) -> dict[str, Any]:
-        """Screen against fixture cases (case-insensitive name, country or "*")."""
+        """Screen against fixture cases — ENTITY-SCOPED, country-agnostic.
+
+        Phase 5 Step 0b: a sanctions designation is scoped to the entity, not
+        the location, so matching is on the normalized entity name only
+        (case-insensitive, whitespace-collapsed); ``country`` is accepted for
+        the `DataBackend` protocol but does not filter matches.
+        """
+        del country  # entity-scoped matching: country never gates a designation
+        wanted = " ".join(entity_name.split()).upper()
         cases = self._load("sanctions")
         for case in cases:
-            if case.get("entity_name", "").upper() != entity_name.upper():
-                continue
-            if country.upper() not in {"*", "ANY"} and case.get("country") != country:
+            if " ".join(str(case.get("entity_name", "")).split()).upper() != wanted:
                 continue
             return {
                 "matched": bool(case.get("matched", False)),

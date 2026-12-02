@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "sca-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "sca-agent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "sca-agent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      # M-1 (normative, >= 120s): on SIGTERM a worker must let a HITL-paused
+      # thread drain (checkpoint flush + resume) before the pod is killed.
+      # Keep in sync with values.yaml worker.terminationGracePeriodSeconds.
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default "dev" }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The queue consumer lands with the worker phase; until then the
+          # worker idles. No HTTP probes on workers — only the exec import
+          # probe below.
+          command: ["/bin/sh", "-c"]
+          args: ["while true; do sleep 30; done"]
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secret
+                  key: DATABASE_URL
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import sca"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}

@@ -10,4 +10,5 @@ approval gate — side effects are only ever executed from
 - [Architecture](architecture.md)
 - [Normative blueprint](blueprint.md)
 - [Eval methodology](eval-methodology.md)
+- [Pilot runbook](runbook-pilot.md)
 - ADRs under `docs/adr/` (see nav)

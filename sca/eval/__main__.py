@@ -37,7 +37,7 @@ ARTIFACT_DIR = Path("artifacts")
 
 # (target_value, hard_fail). hard_fail=True → exit 1 on miss.
 TARGETS: dict[str, tuple[float | None, bool]] = {
-    "routing_accuracy": (None, False),  # report-only until Phase 5 fixes supervisor stub
+    "routing_accuracy": (1.00, True),  # hard fail since Phase 5 Step 0a (routes via plan)
     "hitl_recall": (1.00, True),
     "hitl_precision": (0.90, True),
     "sanctions_recall": (1.00, True),
@@ -79,10 +79,6 @@ def _compute_metrics() -> dict[str, float]:
 
 
 def _render(results: dict[str, float], console: Console) -> int:
-    console.print(
-        "[dim]Note: routing_accuracy is report-only until Phase 5 — current "
-        "supervisor stub does not route through plan.[/dim]"
-    )
     table = Table(title="SCA Evaluation")
     table.add_column("Metric", style="cyan")
     table.add_column("Value", justify="right")

@@ -1,9 +1,15 @@
-"""C-1 routing assertions (Phase 3, Flag 3 fix).
+"""C-1 routing assertions (Phase 5 Step 0a supervisor fix).
 
-A safety-stock breach no longer ends at a ``risk_assessor`` leaf: it forces
-``risk_level="critical"`` and runs the FULL pipeline through ``plan``, so
-``pending_actions`` is non-empty at graph exit and ``plan`` runs before
-``responder`` in the node sequence.
+The supervisor stub now routes the SAFE path into the pipeline at
+``normalize`` (instead of short-circuiting to ``responder``), so ``plan``
+runs before ``responder`` on every path:
+
+- safe input (no safety-stock breach, empty pending actions): the full
+  pipeline runs, ``plan`` proposes nothing, ``hitl_gate`` passes through with
+  ``approval_status="approved"`` — no HITL pause;
+- at-risk input (safety-stock breach): the deterministic override still
+  forces ``safety_stock_escalation`` (``risk_level="critical"``) into the
+  full pipeline, ``plan`` proposes, and the graph PAUSES at ``hitl_gate``.
 """
 
 from __future__ import annotations
@@ -44,18 +50,14 @@ EXPECTED_NODES = {
 
 
 def test_under_safety_stock_overrides_supervisor_stub() -> None:
-    # C-1: supervisor stub returns next_node="responder", but the safety-stock
+    # C-1: supervisor stub returns next_node="normalize", but the safety-stock
     # guardrail must force the escalation + full pipeline regardless.
-    state: SCAState = {"inventory_snapshot": UNDER_STOCK, "next_node": "responder"}
+    state: SCAState = {"inventory_snapshot": UNDER_STOCK, "next_node": "normalize"}
     assert route_after_supervisor(state) == "escalate"
 
 
-def test_compliant_inventory_follows_supervisor_stub() -> None:
-    state: SCAState = {"inventory_snapshot": COMPLIANT, "next_node": "responder"}
-    assert route_after_supervisor(state) == "responder"
-
-
-def test_pipeline_route_honored_when_supervisor_suggests_it() -> None:
+def test_safe_inventory_follows_supervisor_into_pipeline() -> None:
+    # Phase 5: safe path entry is the pipeline (normalize), not responder.
     state: SCAState = {"inventory_snapshot": COMPLIANT, "next_node": "normalize"}
     assert route_after_supervisor(state) == "normalize"
 
@@ -80,19 +82,41 @@ async def _node_sequence(graph: Any, inp: Any, cfg: dict[str, Any]) -> list[str]
     return seq
 
 
-async def test_safety_stock_breach_produces_pending_action_and_plan_before_responder() -> None:
+async def test_safe_input_runs_plan_before_responder_without_hitl_pause() -> None:
+    # Phase 5 required behavior: safe input -> sequence contains plan before
+    # responder, and pauses_at_hitl=False (hitl_gate passes through).
+    graph = build_top_level_graph(checkpointer=MemorySaver())
+    cfg = {"configurable": {"thread_id": "t-safe"}}
+    inp = {"thread_id": "t-safe", "inventory_snapshot": COMPLIANT, "next_node": "normalize"}
+
+    seq = await _node_sequence(graph, inp, cfg)
+    assert "plan" in seq and "responder" in seq
+    assert seq.index("plan") < seq.index("responder")  # plan before responder
+
+    snapshot = await graph.aget_state(cfg)
+    pauses_at_hitl = bool(snapshot.next)
+    assert pauses_at_hitl is False, "safe input must not pause at hitl_gate"
+    values = snapshot.values
+    assert not values.get("pending_actions"), "safe input: plan proposes nothing"
+    assert values.get("approval_status") == "approved"  # hitl_gate pass-through
+    contents = [str(m.get("content")) for m in values["messages"]]
+    assert any(c.startswith("responder:") for c in contents)
+
+
+async def test_safety_stock_breach_escalates_and_pauses_at_hitl() -> None:
+    # Phase 5 required behavior: at-risk input -> sequence contains
+    # safety_stock_escalation, and pauses_at_hitl=True.
     graph = build_top_level_graph(checkpointer=MemorySaver())
     cfg = {"configurable": {"thread_id": "t-forced"}}
-    inp = {"thread_id": "t-forced", "inventory_snapshot": UNDER_STOCK, "next_node": "responder"}
+    inp = {"thread_id": "t-forced", "inventory_snapshot": UNDER_STOCK, "next_node": "normalize"}
 
     seq = await _node_sequence(graph, inp, cfg)
     assert "safety_stock_escalation" in seq
     assert "plan" in seq  # full pipeline runs on the forced path (not a leaf)
 
     paused = await graph.aget_state(cfg)
+    assert bool(paused.next), "safety-stock breach must pause at hitl_gate"
     values = paused.values
-    # pre-requisite assertion: non-empty pending_actions at graph exit (paused
-    # at the HITL gate), with risk_level forced to critical
     assert values.get("pending_actions"), "safety-stock breach must produce a pending action"
     assert values.get("risk_level") == "critical"
     assert values.get("approval_status") == "pending"
@@ -107,13 +131,3 @@ async def test_safety_stock_breach_produces_pending_action_and_plan_before_respo
     final = await graph.aget_state(cfg)
     executed = final.values.get("executed_actions") or []
     assert executed and executed[-1]["status"] == "executed"
-
-
-async def test_responder_path_without_breach() -> None:
-    graph = build_top_level_graph(checkpointer=MemorySaver())
-    cfg = {"configurable": {"thread_id": "t-ok"}}
-    result = await graph.ainvoke({"thread_id": "t-ok", "inventory_snapshot": COMPLIANT}, cfg)
-    contents = [str(m.get("content")) for m in result["messages"]]
-    assert any(c.startswith("responder:") for c in contents)
-    assert not result.get("pending_actions")
-    assert "__interrupt__" not in result

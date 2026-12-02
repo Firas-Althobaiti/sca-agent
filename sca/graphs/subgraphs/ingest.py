@@ -39,8 +39,31 @@ def _split_dict(
 
 
 async def ingest_node(state: SCAState) -> dict[str, Any]:
-    """Fetch all sources via the backend and write the freshness ledger."""
+    """Fetch all sources via the backend and write the freshness ledger.
+
+    A caller-seeded ``inventory_snapshot`` marks the input as an authoritative
+    probe snapshot (routing/e2e tests, eval gold): seeded fields win and the
+    backend is NOT consulted, so a seeded empty inventory/supplier book stays
+    empty and ``plan`` proposes nothing on it (Phase 5 Step 0a safe path).
+    Unseeded runs (demo, API) fetch all five sources from the backend (B-1).
+    """
     settings = get_settings()
+    if state.get("inventory_snapshot"):
+        # caller-seeded snapshot wins (routing e2e tests rely on this) — probe
+        # mode: the whole seeded input is authoritative, no backend fetch
+        probe_update: dict[str, Any] = {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "ingest: caller-seeded snapshot respected (probe mode; "
+                    "backend not consulted)",
+                }
+            ]
+        }
+        if not state.get("thread_id"):
+            probe_update["thread_id"] = "mock-run"
+        return probe_update
+
     backend = get_backend(settings)
     inventory = await backend.fetch_inventory()
     suppliers = await backend.fetch_suppliers()
