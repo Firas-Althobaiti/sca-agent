@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+SemVer. The release tag (`git tag v1.0.0`) is cut by the release process,
+not by the feature phase.
+
+## [Unreleased]
+
+## [1.0.0] — 2026-12-02
+
+### Phases 0–4 summary
+
+- **Phase 0–1** — scaffold, `SCAState` (blueprint §8.3), `Settings`
+  (pydantic-settings; the only module reading env vars), structlog logging,
+  deterministic guardrail rules (`sca/guardrails/rules.py`, C-1), top-level
+  graph with supervisor + conditional edges, reasoning view builder (S-4).
+- **Phase 2** — seven domain subgraphs (ingest, normalize, inventory,
+  supplier, logistics, risk, plan) over the `DataBackend` abstraction
+  (ADR-003; mock fixtures + live HTTP clients), B-1 `fetched_at` on every
+  read-only record, SI-1: `plan` proposes only, never executes.
+- **Phase 2.5** — state-field reconciliation to the canonical blueprint §8.3
+  names (documented rename map in `HANDOFF.md`).
+- **Phase 3** — HITL gate (`sca/nodes/hitl_gate.py`) + `execute`
+  (`sca/nodes/execute.py`, the only side-effect call site, SI-1), idempotent
+  side effects keyed by `sha256(thread_id + canonical_json(action))` over
+  SQLite/Postgres, approvals API (`GET /approvals/pending`,
+  `POST /approvals/{thread_id}/resume`), safety-stock escalation path with
+  forced `risk_level="critical"`.
+- **Phase 4** — offline eval harness (`python -m sca.eval`) over four gold
+  datasets (`sca/eval/gold/`), seven metrics with hard-fail targets,
+  LangSmith tracing metadata (`thread_id`, `shipment_id`, `supplier_id`,
+  `risk_level`), CI matrix (py 3.11–3.13 × Postgres 16 service), mkdocs site.
+
+### Phase 5 (this release)
+
+- Supervisor routing fixed: the safe path now runs the full pipeline through
+  `plan` (`routing_accuracy` is back to a hard-fail target of 1.00).
+- Sanctions screening is country-agnostic (entity-scoped), matching real
+  designation semantics.
+- Containerization: multi-stage `docker/Dockerfile` (non-root `sca` user,
+  `/health` HEALTHCHECK) + `docker-compose.yml` (Postgres 16 + agent).
+- Helm chart `k8s/helm/sca-agent/`: API + worker Deployments, ClusterIP
+  Service, ConfigMap/Secret, HPA on `pending_runs_total` (never CPU), worker
+  `terminationGracePeriodSeconds: 120` (M-1).
+- Graceful-shutdown HITL durability test
+  (`tests/integration/test_graceful_shutdown.py`).
+- Pilot runbook (`docs/runbook-pilot.md`): autonomy levels, promotion
+  criteria, rollback, incident response, quarterly drills.
+
+### Known limitations (carried to 1.1.0)
+
+- Gold dual-review (`sca/eval/gold/README.md` rule 5) is deferred.
+- `get_checkpointer` returns a live connection that callers must close; a
+  context-manager pattern is planned for 1.1.0.
+- The Postgres checkpointer test is CI-only (skipped locally without
+  `DATABASE_URL`).
+- `routing_accuracy` is now a hard-fail eval target (1.00) and sanctions
+  matching is country-agnostic — both were Phase 4 documented limitations,
+  now closed.

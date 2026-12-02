@@ -56,6 +56,17 @@ def create_app(
         fastapi_app.state.checkpointer = checkpointer
         fastapi_app.state.graph = build_top_level_graph(checkpointer=checkpointer)
     fastapi_app.include_router(approvals_router)
+
+    @fastapi_app.get("/health")
+    async def health() -> dict[str, Any]:
+        """Liveness/readiness probe (container HEALTHCHECK and k8s probes hit this)."""
+        graph = getattr(fastapi_app.state, "graph", None)
+        return {
+            "status": "ok",
+            "checkpointer": settings.sca_checkpointer,
+            "graph_compiled": graph is not None,
+        }
+
     return fastapi_app
 
 

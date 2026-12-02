@@ -236,12 +236,15 @@ rules in `sca/eval/gold/README.md` (≥50 records per dataset, six keys per
 record, synthetic data only, never auto-generated from agent output).
 `python -m sca.eval` (`make eval`) prints the metric table, writes
 `artifacts/eval_report.md`, and exits 1 on any hard-fail miss; targets are in
-`sca/eval/__main__.py::TARGETS`. `routing_accuracy` is report-only until
-Phase 5 replaces the supervisor stub with a real router.
+`sca/eval/__main__.py::TARGETS`. Since Phase 5 Step 0a the supervisor routes
+the safe path through the pipeline (`plan` runs on every path), so
+`routing_accuracy` is a hard-fail target (1.00).
 
 ## 8.11 Deployment posture
 
-`docker/` and `k8s/` land with Phase 5. No CPU-based HPA rule; workers set
+Phase 5 lands `docker/` (`Dockerfile` + `docker-compose.yml`) and
+`k8s/helm/sca-agent/` (API + worker Deployments, ClusterIP Service, HPA on
+`pending_runs_total`). No CPU-based HPA rule; workers set
 `terminationGracePeriodSeconds >= 120` (M-1). Autonomy is progressive:
 `full_hitl` now, calibrated automation later — never silent execution (SI-1).
 

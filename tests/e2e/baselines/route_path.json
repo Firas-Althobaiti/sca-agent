@@ -15,10 +15,19 @@
   ],
   "normal_pipeline": [
     "LangGraph",
+    "execute",
+    "hitl_gate",
     "ingest",
+    "inventory",
+    "logistics",
+    "normalize",
+    "plan",
     "responder",
+    "risk",
+    "route_after_hitl",
     "route_after_supervisor",
-    "supervisor"
+    "supervisor",
+    "supplier"
   ],
   "hitl_interrupt_resume": [
     "LangGraph",

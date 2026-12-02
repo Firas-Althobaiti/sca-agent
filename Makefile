@@ -1,7 +1,7 @@
 PY ?= python
 UV ?= uv
 
-.PHONY: install lint type test cov demo eval seed docs docs-build up down pilot-check
+.PHONY: install lint type test cov demo eval seed docs docs-build up down pilot-check docker-build
 
 install:
 	$(UV) venv .venv
@@ -34,14 +34,26 @@ docs:
 	@echo "Normative docs: docs/blueprint.md, docs/adr/ (open in your editor)"
 
 docs-build:
-	$(PY) -m mkdocs build   # mkdocs is added with the docs phase
+	$(PY) -m mkdocs build
+
+# --- Deployment / pilot (Phase 5) ---
+# Prerequisites for pilot-check:
+#   helm:        https://helm.sh/docs/intro/install/
+#   kubeconform: go install github.com/yannh/kubeconform/cmd/kubeconform@latest
+#                or download a binary from
+#                https://github.com/yannh/kubeconform/releases
+#   docker:      Docker Desktop / docker engine for docker-build / up / down
+
+pilot-check:
+	$(PY) -m pytest tests/integration/test_graceful_shutdown.py -q
+	helm lint k8s/helm/sca-agent/
+	helm template k8s/helm/sca-agent | kubeconform -strict
+
+docker-build:
+	docker build -f docker/Dockerfile -t sca-agent:dev .
 
 up:
-	docker compose up -d    # compose file lands with the live-backend phase
+	docker compose up -d
 
 down:
-	docker compose down
-
-# Smoke check that works from Phase 0 onward:
-pilot-check:
-	$(PY) -c "import sca; from sca.schemas.state import SCAState; print('sca-agent', sca.__version__, '- SCAState OK:', sorted(SCAState.__annotations__))"
+	docker compose down -v

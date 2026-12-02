@@ -33,7 +33,7 @@ def _hints() -> dict[str, typing.Any]:
 
 
 def test_package_version() -> None:
-    assert sca.__version__ == "0.1.0"
+    assert sca.__version__ == "1.0.0"
 
 
 def test_field_set_is_frozen() -> None:

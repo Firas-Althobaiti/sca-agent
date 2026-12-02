@@ -1,0 +1,8 @@
+apiVersion: v2
+name: sca-agent
+description: >-
+  LangGraph supply-chain agent: FastAPI service plus HITL workers, with
+  queue-depth autoscaling (HPA on pending_runs_total, never CPU).
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

@@ -22,8 +22,14 @@ the ``safety_stock_escalation`` node, so ``plan`` appends a proposal to
 ``pending_actions`` on the path that most needs one. Flow:
 
 ``START -> ingest -> supervisor -> {safety_stock_escalation -> normalize |
-normalize | responder} -> inventory -> supplier -> logistics -> risk -> plan
+normalize} -> inventory -> supplier -> logistics -> risk -> plan
 -> hitl_gate -> {execute | responder} -> responder -> END``.
+
+Phase 5 (Step 0a, routing fix): the supervisor stub no longer short-circuits
+to ``responder`` — the safe path also enters the pipeline at ``normalize``,
+so ``plan`` runs on every path (closes ``routing_accuracy=0.000``). On a
+safe input ``plan`` proposes nothing (no breach / concentration / risk) and
+``hitl_gate`` passes through with ``approval_status="approved"``.
 
 ``hitl_gate`` interrupts (HITL) when the pending action requires human
 approval; on resume, ``approved``/``edited``/``rejected`` route to ``execute``
@@ -131,10 +137,18 @@ async def ingress(state: SCAState) -> NodeUpdate:
 
 
 async def supervisor(state: SCAState) -> NodeUpdate:
-    """LLM stub (Phase 1): always suggests the fixed next node ``responder``."""
+    """LLM stub: routes the safe path into the pipeline at ``normalize``.
+
+    Phase 5 Step 0a: the fixed ``responder`` return is replaced — the safe
+    path now runs ``normalize -> ... -> plan -> hitl_gate`` so ``plan``
+    executes on every path (closes ``routing_accuracy=0.000``). The
+    deterministic safety-stock override in :func:`route_after_supervisor`
+    still forces ``safety_stock_escalation`` on breach inputs regardless of
+    this suggestion.
+    """
     return {
-        "next_node": "responder",
-        "messages": [{"role": "assistant", "content": "supervisor(stub): next=responder"}],
+        "next_node": "normalize",
+        "messages": [{"role": "assistant", "content": "supervisor(stub): next=normalize"}],
     }
 
 
@@ -164,7 +178,9 @@ def route_after_supervisor(state: SCAState) -> str:
 
     The safety-stock guardrail OVERRIDES the supervisor stub: any under-stock
     SKU forces the escalation + full pipeline (``escalate`` -> ``normalize``
-    -> ... -> ``plan``) regardless of ``state["next_node"]``.
+    -> ... -> ``plan``) regardless of ``state["next_node"]``; otherwise the
+    supervisor's suggestion (stub: ``normalize``, the safe-path entry) is
+    followed.
     """
     settings = get_settings()
     if check_safety_stock(state.get("inventory_snapshot", {}), settings.sca_safety_stock_days):
@@ -235,9 +251,11 @@ def build_top_level_graph(
     a safety-stock violation forces ``safety_stock_escalation`` (sets
     ``risk_level="critical"``) which continues into the pipeline
     ``normalize -> inventory -> supplier -> logistics -> risk -> plan``;
-    otherwise the supervisor's ``next_node`` (stub: ``responder``) is followed.
-    ``plan -> hitl_gate``; from ``hitl_gate`` a recorded decision routes to
-    ``execute`` (SI-1 side effects / rejection audit) and then ``responder``.
+    otherwise the supervisor's ``next_node`` is followed (stub since Phase 5:
+    ``normalize``, so the safe path also runs the full pipeline through
+    ``plan``). ``plan -> hitl_gate``; from ``hitl_gate`` a recorded decision
+    routes to ``execute`` (SI-1 side effects / rejection audit) and then
+    ``responder``.
     All subgraphs share ``SCAState`` and are added directly as nodes (no wrapper
     state transformation). When ``checkpointer`` is provided the graph is
     compiled with it (required for HITL interrupts to persist). ``metadata``,

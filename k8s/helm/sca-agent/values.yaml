@@ -1,0 +1,64 @@
+# Default values for sca-agent.
+# Declare variables to be passed into your templates.
+
+image:
+  repository: sca-agent
+  tag: dev
+  pullPolicy: IfNotPresent
+
+api:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+worker:
+  replicaCount: 2
+  # M-1 (normative): workers must give paused HITL threads time to drain on
+  # SIGTERM. This value is rendered LITERALLY as `terminationGracePeriodSeconds: 120`
+  # in templates/deployment-worker.yaml so the requirement stays greppable —
+  # keep the two in sync.
+  terminationGracePeriodSeconds: 120
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  # CRITICAL: the HPA targets pending_runs_total, NOT CPU — LLM calls are
+  # I/O-bound, so CPU stays low under load and a CPU-based HPA never triggers
+  # when needed. Do not add a CPU or memory metric to templates/hpa.yaml.
+  targetMetric: pending_runs_total
+  targetAverageValue: "5"
+
+# Postgres for the checkpointer. Two options (pick one):
+#   1. Subchart: keep postgresql.enabled=true and add the bitnami dependency
+#      (see the commented `dependencies:` block in Chart.yaml) plus
+#      `helm dependency build` before install.
+#   2. External/managed Postgres: set postgresql.enabled=false and point
+#      externalDatabase.url at it (rendered into the Secret as DATABASE_URL).
+postgresql:
+  enabled: true
+  auth:
+    database: sca
+
+externalDatabase:
+  # Used when postgresql.enabled=false. This placeholder FAILS FAST at runtime
+  # if not overridden (the postgres checkpointer cannot resolve the host).
+  url: "postgresql://sca:sca@REPLACE-WITH-POSTGRES-HOST:5432/sca"
+
+env:
+  SCA_BACKEND: mock
+  SCA_LLM: mock
+  SCA_CHECKPOINTER: postgres
+  SCA_ENV: production

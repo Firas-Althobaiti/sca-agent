@@ -7,6 +7,6 @@ gated behind human approval (invariant SI-1, see docs/blueprint.md and
 docs/adr/002-side-effect-isolation.md).
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = ["__version__"]
