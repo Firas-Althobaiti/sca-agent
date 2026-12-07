@@ -52,6 +52,13 @@ v1.0.0 ships deployment artifacts and a pilot runbook:
   (`full_hitl` → `calibrated`), promotion criteria, rollback, incident
   response, quarterly drills.
 
+### First-time setup and after pulling changes
+
+    make install        # installs .venv with all extras
+    .venv\Scripts\Activate.ps1    # Windows
+    # source .venv/bin/activate   # Unix
+
+
 ## Repository layout (normative)
 Do not create files outside this tree. Entries marked *(later phase)* are
 reserved directories that land with their phase; Phase 0 creates only the
