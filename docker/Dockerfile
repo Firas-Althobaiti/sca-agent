@@ -21,7 +21,7 @@ COPY sca/ ./sca/
 # Reproducible pinned install into a portable venv the runtime stage copies.
 # Non-editable: sca lands in site-packages, runtime needs no source copy.
 RUN UV_PROJECT_ENVIRONMENT=/opt/venv \
-    uv sync --frozen --extra postgres --extra eval --python /usr/local/bin/python
+    uv sync --frozen --no-editable --extra postgres --extra eval --python /usr/local/bin/python
 
 # ── Runtime ──────────────────────────────────────────────────────────────
 FROM python:3.12-slim AS runtime

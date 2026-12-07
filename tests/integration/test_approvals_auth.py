@@ -78,6 +78,9 @@ def test_missing_token_returns_401(isolated_env: Any) -> None:
         assert (
             client.post("/approvals/t-401/resume", json={"status": "approved"}).status_code == 401
         )
+        # cleanup: leave no pending thread behind (CI shares one postgres store)
+        resp = client.post("/approvals/t-401/resume", json={"status": "approved"}, headers=MANAGER)
+        assert resp.status_code == 200
 
 
 def test_invalid_token_returns_401(isolated_env: Any) -> None:
@@ -93,6 +96,9 @@ def test_invalid_token_returns_401(isolated_env: Any) -> None:
             headers={"Authorization": "Bearer not-a-jwt"},
         )
         assert resp.status_code == 401
+        # cleanup: leave no pending thread behind (CI shares one postgres store)
+        resp = client.post("/approvals/t-bad/resume", json={"status": "approved"}, headers=MANAGER)
+        assert resp.status_code == 200
 
 
 def test_viewer_role_gets_403_and_no_visibility(isolated_env: Any) -> None:
@@ -106,6 +112,11 @@ def test_viewer_role_gets_403_and_no_visibility(isolated_env: Any) -> None:
             "/approvals/t-viewer/resume", json={"status": "approved"}, headers=VIEWER
         )
         assert resp.status_code == 403
+        # cleanup: leave no pending thread behind (CI shares one postgres store)
+        resp = client.post(
+            "/approvals/t-viewer/resume", json={"status": "approved"}, headers=MANAGER
+        )
+        assert resp.status_code == 200
 
 
 def test_manager_role_via_oidc_token_200_and_decided_by_from_token(
