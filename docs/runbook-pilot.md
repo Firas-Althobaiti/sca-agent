@@ -71,3 +71,34 @@ Run each drill quarterly and record the result:
 3. **Stale-data block verification** — serve fixtures older than
    `SCA_DATA_STALENESS_SLA_MINUTES` (default 15); verify `data_freshness`
    flips `sla_met=false` and the run fails safe.
+
+## 6. Approvals authentication (HITL API)
+
+`GET /approvals/pending` and `POST /approvals/{thread_id}/resume` require an
+authenticated caller (401 when the token is missing or invalid):
+
+- **Production / staging (`SCA_ENV != development`)**: send
+  `Authorization: Bearer <oidc-jwt>`. The token is validated against the IdP
+  JWKS; identity = `sub` claim, role = the claim named by
+  `SCA_OIDC_ROLE_CLAIM` (default `role`). Configure via:
+
+  ```bash
+  SCA_OIDC_ISSUER=https://idp.example.com/issuer
+  SCA_OIDC_AUDIENCE=sca-agent-api
+  SCA_OIDC_JWKS_URI=https://idp.example.com/.well-known/jwks.json
+  SCA_OIDC_ROLE_CLAIM=role
+  ```
+
+- **Local development (`SCA_ENV=development`)** only: the header
+  `X-Dev-Approver: <email>:<role>` is accepted as a stand-in identity, e.g.
+
+  ```bash
+  curl -H "X-Dev-Approver: ops@example.com:supply_chain_manager" \
+    http://localhost:8000/approvals/pending
+  ```
+
+Role enforcement: `GET /approvals/pending` returns only threads whose pending
+action's `required_role` matches the caller's role, and
+`POST /approvals/{thread_id}/resume` returns **403** on a role mismatch.
+`decided_by` on the executed action is stamped from the **token identity**
+(`sub` / dev-header email) — never from the request body or `user_context`.

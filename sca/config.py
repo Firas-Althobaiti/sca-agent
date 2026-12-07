@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     database_url: str | None = None
     openai_api_key: str | None = None
 
+    # --- approvals auth: OIDC (required only when sca_env != "development") ---
+    sca_oidc_issuer: str | None = None
+    sca_oidc_audience: str | None = None
+    sca_oidc_jwks_uri: str | None = None
+    sca_oidc_role_claim: str = "role"
+
     # --- observability (LangSmith) ---
     langchain_tracing_v2: bool = False
     langsmith_api_key: str | None = None

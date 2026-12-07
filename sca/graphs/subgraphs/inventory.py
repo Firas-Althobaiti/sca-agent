@@ -11,10 +11,8 @@ i.e. ``days_of_cover = (on_hand + in_transit - committed) / daily_demand``
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
 from sca.guardrails.rules import available_units, days_of_cover, split_rows
@@ -59,10 +57,12 @@ async def inventory_node(state: SCAState) -> dict[str, Any]:
     }
 
 
-def build_inventory_subgraph() -> CompiledStateGraph[SCAState]:
-    """Compile the inventory subgraph (single node, shares SCAState)."""
-    graph = StateGraph(SCAState)
-    graph.add_node("inventory", inventory_node)
-    graph.add_edge(START, "inventory")
-    graph.add_edge("inventory", END)
-    return graph.compile()
+def build_inventory_subgraph() -> Callable[[SCAState], Awaitable[dict[str, Any]]]:
+    """Return the inventory node function (Phase 6: plain node, no compiled subgraph).
+
+    Compiled single-node subgraphs sharing the parent ``SCAState`` re-applied
+    the ``operator.add`` reducers at every boundary and multiplied the
+    append-only channels; the top-level graph now registers plain node
+    functions directly.
+    """
+    return inventory_node

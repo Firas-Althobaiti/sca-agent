@@ -1,27 +1,27 @@
 # Multi-stage Dockerfile for sca-agent.
-# Verified 2026-12-02: no uv.lock committed -> use pip; no curl in slim -> use urllib.
+# uv.lock is committed -> builder installs pinned deps via `uv sync --frozen`.
+# Runtime is python:3.12-slim: no curl there, so the HEALTHCHECK uses urllib.
 
 # ── Builder ──────────────────────────────────────────────────────────────
 FROM python:3.12-slim AS builder
 
 WORKDIR /build
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # build-essential covers any sdist-only dep (e.g., edge pydantic-core)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy manifests + source (README required: pyproject references it)
-COPY pyproject.toml README.md ./
+RUN pip install --no-cache-dir uv
+
+# Copy manifests + lockfile + source (README required: pyproject references it)
+COPY pyproject.toml uv.lock README.md ./
 COPY sca/ ./sca/
 
-# Install into a portable venv the runtime stage will copy.
-# Non-editable install: sca lands in site-packages, runtime needs no source copy.
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install ".[postgres,eval]"
+# Reproducible pinned install into a portable venv the runtime stage copies.
+# Non-editable: sca lands in site-packages, runtime needs no source copy.
+RUN UV_PROJECT_ENVIRONMENT=/opt/venv \
+    uv sync --frozen --extra postgres --extra eval --python /usr/local/bin/python
 
 # ── Runtime ──────────────────────────────────────────────────────────────
 FROM python:3.12-slim AS runtime

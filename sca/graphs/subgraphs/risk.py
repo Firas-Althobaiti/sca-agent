@@ -6,10 +6,8 @@ LLM-chosen. Evidence refs (signal ids/kinds/severities) are written to messages.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 
 from sca.guardrails.rules import compute_risk_level
 from sca.schemas.state import SCAState
@@ -51,10 +49,12 @@ async def risk_node(state: SCAState) -> dict[str, Any]:
     }
 
 
-def build_risk_subgraph() -> CompiledStateGraph[SCAState]:
-    """Compile the risk subgraph (single node, shares SCAState)."""
-    graph = StateGraph(SCAState)
-    graph.add_node("risk", risk_node)
-    graph.add_edge(START, "risk")
-    graph.add_edge("risk", END)
-    return graph.compile()
+def build_risk_subgraph() -> Callable[[SCAState], Awaitable[dict[str, Any]]]:
+    """Return the risk node function (Phase 6: plain node, no compiled subgraph).
+
+    Compiled single-node subgraphs sharing the parent ``SCAState`` re-applied
+    the ``operator.add`` reducers at every boundary and multiplied the
+    append-only channels; the top-level graph now registers plain node
+    functions directly.
+    """
+    return risk_node

@@ -9,15 +9,13 @@ from ``user_context``.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
-
 from sca.clients import get_backend
 from sca.config import get_settings
-from sca.guardrails.rules import check_data_staleness, days_of_cover
+from sca.guardrails.rules import check_data_staleness, days_of_cover, dedupe_signals
 from sca.schemas.state import SCAState
 
 __all__ = ["build_ingest_subgraph", "ingest_node"]
@@ -93,6 +91,9 @@ async def ingest_node(state: SCAState) -> dict[str, Any]:
 
     supplier_df = _split_dict(suppliers)
     fresh_ok = sum(1 for f in freshness.values() if f["sla_met"])
+    # ingest is the SINGLE writer of the disruption_signals channel (S-2
+    # operator.add): dedupe here so no downstream node ever re-emits it.
+    signals = dedupe_signals(signals)
     update: dict[str, Any] = {
         "supplier_df": supplier_df,
         "freight_quotes": quotes,
@@ -124,10 +125,12 @@ async def ingest_node(state: SCAState) -> dict[str, Any]:
     return update
 
 
-def build_ingest_subgraph() -> CompiledStateGraph[SCAState]:
-    """Compile the ingest subgraph (single node, shares SCAState)."""
-    graph = StateGraph(SCAState)
-    graph.add_node("ingest", ingest_node)
-    graph.add_edge(START, "ingest")
-    graph.add_edge("ingest", END)
-    return graph.compile()
+def build_ingest_subgraph() -> Callable[[SCAState], Awaitable[dict[str, Any]]]:
+    """Return the ingest node function (Phase 6: plain node, no compiled subgraph).
+
+    Compiled single-node subgraphs sharing the parent ``SCAState`` re-applied
+    the ``operator.add`` reducers at every boundary and multiplied the
+    append-only channels; the top-level graph now registers plain node
+    functions directly.
+    """
+    return ingest_node

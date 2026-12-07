@@ -8,10 +8,8 @@ must not override them.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 
 from sca.clients import get_backend
 from sca.config import get_settings
@@ -59,10 +57,12 @@ async def supplier_node(state: SCAState) -> dict[str, Any]:
     }
 
 
-def build_supplier_subgraph() -> CompiledStateGraph[SCAState]:
-    """Compile the supplier subgraph (single node, shares SCAState)."""
-    graph = StateGraph(SCAState)
-    graph.add_node("supplier", supplier_node)
-    graph.add_edge(START, "supplier")
-    graph.add_edge("supplier", END)
-    return graph.compile()
+def build_supplier_subgraph() -> Callable[[SCAState], Awaitable[dict[str, Any]]]:
+    """Return the supplier node function (Phase 6: plain node, no compiled subgraph).
+
+    Compiled single-node subgraphs sharing the parent ``SCAState`` re-applied
+    the ``operator.add`` reducers at every boundary and multiplied the
+    append-only channels; the top-level graph now registers plain node
+    functions directly.
+    """
+    return supplier_node

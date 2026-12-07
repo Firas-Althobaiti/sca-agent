@@ -19,7 +19,9 @@ __all__ = [
     "check_safety_stock",
     "check_supplier_concentration",
     "compute_risk_level",
+    "dedupe_signals",
     "days_of_cover",
+    "slug",
     "split_rows",
 ]
 
@@ -33,6 +35,32 @@ def split_rows(frame: dict[str, Any]) -> list[dict[str, Any]]:
     for record in frame.get("data", []):
         rows.append(dict(zip(columns, record, strict=False)))
     return rows
+
+
+def slug(value: Any) -> str:
+    """Upper-case slug: collapse whitespace, upper-case (e.g. 'Delta Metals' -> 'DELTA METALS')."""
+    return " ".join(str(value).upper().split())
+
+
+def dedupe_signals(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dedupe disruption signals by ``(source, severity, slugged affected_regions)``.
+
+    The first occurrence wins and its ``raw_excerpt`` is preserved verbatim.
+    Phase 6: this runs in the SINGLE writer of the ``disruption_signals``
+    channel (ingest). Under the S-2 ``operator.add`` reducer, re-emitting the
+    channel from any other node duplicates every signal, so no other node may
+    return ``disruption_signals``.
+    """
+    seen: set[tuple[Any, Any, tuple[str, ...]]] = set()
+    out: list[dict[str, Any]] = []
+    for s in signals:
+        regions = tuple(sorted(slug(r) for r in s.get("affected_regions", [])))
+        key = (s.get("source"), s.get("severity"), regions)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({**s, "affected_regions": list(regions)})
+    return out
 
 
 def _as_float(value: Any) -> float:

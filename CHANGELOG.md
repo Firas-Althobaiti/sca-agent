@@ -7,6 +7,36 @@ not by the feature phase.
 
 ## [Unreleased]
 
+## [1.0.1] — Pilot-readiness fixes (not yet tagged; tag cut by the release process)
+
+### Fixed
+
+- **Reducer double-application (pilot blocker)** — the seven domain stages
+  were compiled single-node subgraphs sharing `SCAState`; every subgraph
+  boundary re-applied the S-2 `operator.add` reducers, so one unseeded run
+  produced 288 `disruption_signals` (fixtures have 3) and an inflated
+  `risk_level`. `build_*_subgraph()` now returns the plain async node
+  function and the top-level graph registers them directly; signal dedupe
+  moved to ingest, the single writer of the `disruption_signals` channel.
+  Regression: `tests/integration/test_reducer_no_double_application.py`.
+- **Unauthenticated approvals (pilot blocker)** — `GET /approvals/pending` and
+  `POST /approvals/{thread_id}/resume` now require a caller resolved by
+  `sca/api/deps.py::get_current_approver` (OIDC bearer JWT via
+  `SCA_OIDC_*` settings in non-development; `X-Dev-Approver: <email>:<role>`
+  header in development only). Missing/invalid token → 401; role mismatch
+  with the pending action's `required_role` → 403; `decided_by` is stamped
+  from the token, never from the request body or `user_context`.
+- **Reproducible image builds** — `uv.lock` committed; the `docker/Dockerfile`
+  builder stage now installs pinned dependencies via `uv sync --frozen`.
+  The CI `docker` job builds the image and smoke-tests `/health` on every
+  push.
+
+### Tests
+
+- `tests/integration/test_reducer_no_double_application.py` (would fail on
+  v1.0.0), `tests/integration/test_approvals_auth.py` (401/403/role-scoping/
+  decided_by-from-token).
+
 ## [1.0.0] — 2026-12-02
 
 ### Phases 0–4 summary

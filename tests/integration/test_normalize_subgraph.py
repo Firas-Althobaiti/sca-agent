@@ -1,11 +1,11 @@
-"""Integration: normalize subgraph — upper-case slugs + signal dedupe (Flag 2)."""
+"""Integration: normalize node — upper-case slugs; signal dedupe lives in ingest (single writer)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from sca.graphs.subgraphs import build_normalize_subgraph, normalize_node
-from sca.guardrails.rules import split_rows
+from sca.graphs.subgraphs import normalize_node
+from sca.guardrails.rules import dedupe_signals, split_rows
 from sca.schemas.state import SCAState
 
 
@@ -61,7 +61,7 @@ def _seed() -> SCAState:
 
 
 async def test_sku_supplier_region_slugs_are_upper_case() -> None:
-    result = await build_normalize_subgraph().ainvoke(_seed())
+    result = await normalize_node(_seed())
 
     inv_rows = split_rows(result["inventory_snapshot"])
     assert [r["sku"] for r in inv_rows] == ["SKU-A", "SKU-B"]
@@ -76,10 +76,14 @@ async def test_sku_supplier_region_slugs_are_upper_case() -> None:
 
 
 async def test_duplicate_signals_dedupe_while_preserving_raw_excerpt() -> None:
-    # The node's returned update carries the deduped signal list; keys are
-    # (source, severity, affected_regions) after region slugging.
+    # Dedupe keys are (source, severity, affected_regions) after region slugging.
+    # Phase 6: dedupe runs in ingest, the SINGLE writer of the operator.add
+    # disruption_signals channel; normalize must NOT re-emit the channel or
+    # every signal would be duplicated at the graph boundary.
     update = await normalize_node(_seed())
-    signals: list[dict[str, Any]] = update["disruption_signals"]
+    assert "disruption_signals" not in update  # single-writer invariant (S-2)
+
+    signals: list[dict[str, Any]] = dedupe_signals(_seed()["disruption_signals"])
     assert len(signals) == 2
     by_id = {s["signal_id"]: s for s in signals}
     assert by_id["SIG-1"]["raw_excerpt"] == "first excerpt kept verbatim"
@@ -89,6 +93,6 @@ async def test_duplicate_signals_dedupe_while_preserving_raw_excerpt() -> None:
 
 
 async def test_subgraph_end_to_end_keeps_unique_signals() -> None:
-    result = await build_normalize_subgraph().ainvoke(_seed())
+    result = await normalize_node(_seed())
     contents = " ".join(str(m.get("content")) for m in result["messages"])
     assert "2 unique signals" in contents

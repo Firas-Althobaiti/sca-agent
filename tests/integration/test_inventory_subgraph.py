@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from sca.config import get_settings
-from sca.graphs.subgraphs import build_ingest_subgraph, build_inventory_subgraph
+from sca.graphs.subgraphs import ingest_node, inventory_node
 from sca.guardrails.rules import days_of_cover
 
 FIXTURES = Path(__file__).resolve().parents[2] / "sca" / "clients" / "fixtures"
@@ -14,10 +14,9 @@ FIXTURES = Path(__file__).resolve().parents[2] / "sca" / "clients" / "fixtures"
 
 async def test_inventory_exceptions_match_fixture_under_stock_skus() -> None:
     settings = get_settings()
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-inv", "user_context": {"tenant_id": "acme"}}
-    )
-    result = await build_inventory_subgraph().ainvoke(state)
+    inp: dict = {"thread_id": "it-inv", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
+    result = await inventory_node(state)
 
     fixture_rows = json.loads((FIXTURES / "inventory.json").read_text(encoding="utf-8"))
     expected = sorted(

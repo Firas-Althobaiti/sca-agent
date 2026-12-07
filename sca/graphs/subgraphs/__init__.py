@@ -1,4 +1,10 @@
-"""The seven domain subgraphs (blueprint §3), each sharing `SCAState`."""
+"""The seven domain nodes (blueprint §3), each sharing `SCAState`.
+
+Phase 6: ``build_*_subgraph()`` returns the plain async node function — the
+compiled single-node subgraph wrappers were removed because each subgraph
+boundary re-applied the S-2 ``operator.add`` reducers and multiplied the
+append-only channels.
+"""
 
 from sca.graphs.subgraphs.ingest import build_ingest_subgraph, ingest_node
 from sca.graphs.subgraphs.inventory import build_inventory_subgraph, inventory_node

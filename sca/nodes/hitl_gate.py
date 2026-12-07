@@ -75,13 +75,27 @@ async def hitl_gate_node(state: SCAState) -> NodeUpdate:
     if isinstance(resume, dict):
         status = str(resume.get("status", "approved"))
         edits = resume.get("edits")
+        approver = resume.get("approver")
     else:
         status = str(resume) if resume is not None else "approved"
         edits = None
+        approver = None
+
+    # Stamp the server-verified approver identity (from the auth token, via
+    # the API resume payload) into user_context so execute_node records
+    # decided_by from the TOKEN — never from the request body or a
+    # client-supplied user_context (last-write-wins channel).
+    context_update: dict[str, Any] = {}
+    if approver:
+        context_update["user_context"] = {
+            **state.get("user_context", {}),
+            "approver": str(approver),
+        }
 
     if status == "rejected":
         return {
             "approval_status": "rejected",
+            **context_update,
             "messages": [
                 {"role": "assistant", "content": "hitl_gate: operator REJECTED the proposal"}
             ],
@@ -90,11 +104,13 @@ async def hitl_gate_node(state: SCAState) -> NodeUpdate:
         return {
             "approval_status": "edited",
             "current_action_edits": dict(edits) if isinstance(edits, dict) else {},
+            **context_update,
             "messages": [
                 {"role": "assistant", "content": "hitl_gate: operator EDITED the proposal"}
             ],
         }
     return {
         "approval_status": "approved",
+        **context_update,
         "messages": [{"role": "assistant", "content": "hitl_gate: operator APPROVED the proposal"}],
     }

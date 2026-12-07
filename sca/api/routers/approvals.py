@@ -1,22 +1,28 @@
 """Approvals router: list paused HITL threads and resume them (Phase 3).
 
-- ``GET /approvals/pending`` scans the checkpoint store for threads whose
-  latest checkpoint still has a non-empty ``pending_actions`` with
-  ``approval_status`` in ``{"pending", None}`` and returns the interrupt
-  payload shape (``proposed_action`` + the raw ``interrupt()`` payloads stored
-  in the checkpoint's pending writes).
-- ``POST /approvals/{thread_id}/resume`` resumes the thread with
-  ``Command(resume={"status": ..., "edits": ...})`` and returns the resulting
-  ``approval_status`` / ``executed_actions`` summary.
+Phase 6 pilot blocker fix: every endpoint now requires authentication via
+:func:`sca.api.deps.get_current_approver` (401 when missing/invalid).
+
+- ``GET /approvals/pending`` returns only threads whose pending action's
+  ``required_role`` matches the caller's role.
+- ``POST /approvals/{thread_id}/resume`` returns 403 when the caller's role
+  does not match the thread's ``required_role``; the resume payload carries
+  the TOKEN identity (``approver=<email>``) so ``decided_by`` is stamped from
+  the token — never from the request body or ``user_context``.
+
+The interrupt payload shape (``proposed_action`` + raw ``interrupt()``
+payloads) is unchanged.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from langgraph.types import Command
 from pydantic import BaseModel, Field
+
+from sca.api.deps import Approver, get_current_approver
 
 __all__ = ["ResumeBody", "router"]
 
@@ -57,8 +63,10 @@ def _interrupt_payloads(pending_writes: list[tuple[Any, ...]]) -> list[Any]:
 
 
 @router.get("/pending")
-async def list_pending_approvals(request: Request) -> list[dict[str, Any]]:
-    """Threads whose latest checkpoint awaits a HITL decision."""
+async def list_pending_approvals(
+    request: Request, approver: Approver = Depends(get_current_approver)
+) -> list[dict[str, Any]]:
+    """Threads awaiting a HITL decision that the caller's role may decide."""
     checkpointer = await _ensure_setup(request)
     latest: dict[str, Any] = {}
     async for tup in checkpointer.alist(None):
@@ -76,6 +84,9 @@ async def list_pending_approvals(request: Request) -> list[dict[str, Any]]:
         approval_status = channel_values.get("approval_status")
         if not pending_actions or approval_status not in (None, "pending"):
             continue
+        required_role = (pending_actions[-1] or {}).get("required_role")
+        if required_role is not None and required_role != approver.role:
+            continue  # role-scoped visibility: only the required role sees it
         out.append(
             {
                 "thread_id": thread_id,
@@ -88,13 +99,44 @@ async def list_pending_approvals(request: Request) -> list[dict[str, Any]]:
 
 
 @router.post("/{thread_id}/resume")
-async def resume_approval(thread_id: str, body: ResumeBody, request: Request) -> dict[str, Any]:
-    """Resume a paused thread with the operator's HITL decision."""
+async def resume_approval(
+    thread_id: str,
+    body: ResumeBody,
+    request: Request,
+    approver: Approver = Depends(get_current_approver),
+) -> dict[str, Any]:
+    """Resume a paused thread with the authenticated operator's HITL decision."""
     await _ensure_setup(request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": thread_id}}
+
+    snapshot = await graph.aget_state(config)
+    pending = list((snapshot.values or {}).get("pending_actions") or [])
+    if not pending:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"thread {thread_id!r} has no pending HITL action",
+        )
+    required_role = (pending[-1] or {}).get("required_role")
+    if required_role is not None and required_role != approver.role:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"role {approver.role!r} may not decide this action "
+                f"(requires {required_role!r})"
+            ),
+        )
+
+    # decided_by comes from the token identity only — never the request body
+    # or client-supplied user_context (hitl_gate stamps it into state).
     result = await graph.ainvoke(
-        Command(resume={"status": body.status, "edits": body.edits}),
+        Command(
+            resume={
+                "status": body.status,
+                "edits": body.edits,
+                "approver": approver.email,
+            }
+        ),
         config,
     )
     return {
