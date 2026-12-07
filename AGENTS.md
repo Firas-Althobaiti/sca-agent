@@ -63,3 +63,28 @@ When in doubt: every `from X import Y` that doesn't resolve to `sca` or the
 Python stdlib requires an entry in `pyproject.toml`. Run `python -m mypy sca
 --strict` before committing; if it reports `import-not-found`, the dependency
 is either missing from `pyproject.toml` or not installed in the active `.venv`.
+
+
+## Makefile install target
+
+The Makefile `install` target MUST use `uv sync --all-extras` (or
+`uv pip install --python .venv/Scripts/python.exe -e ".[...]"` with ALL
+extras). Using bare `uv pip install` targets the uv-managed interpreter,
+NOT the project `.venv`, and causes ModuleNotFoundError for every package
+the user then tries to import via `python -m pytest`.
+
+Symptom: "the agent said CI is green, but I get ModuleNotFoundError locally".
+Fix: make install target, not more pip commands.
+
+
+## Local environment sync
+
+Any commit that adds a dependency to `pyproject.toml` MUST include a
+one-line note in HANDOFF §(f) Environment:
+
+  Run `python -m pip install -e ".[dev,postgres,eval,docs]"` after pulling.
+
+This is not enough — the agent cannot install into the user's .venv.
+Consider adding a `make install` target that runs the pip install, and
+document it in README "Development" section. The user runs `make install`
+after every pull that touches pyproject.toml.

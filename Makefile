@@ -4,8 +4,12 @@ UV ?= uv
 .PHONY: install lint type test cov demo eval seed docs docs-build up down pilot-check docker-build
 
 install:
-	$(UV) venv .venv
-	$(UV) pip install -e ".[dev]"
+	$(UV) sync --all-extras
+	@echo ""
+	@echo "Dependencies installed into .venv."
+	@echo "Activate with:"
+	@echo "  Windows:  .venv\\Scripts\\Activate.ps1"
+	@echo "  Unix:     source .venv/bin/activate"
 
 lint:
 	$(PY) -m ruff check .

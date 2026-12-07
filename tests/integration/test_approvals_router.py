@@ -21,6 +21,9 @@ UNDER_STOCK: dict[str, Any] = {
     "data": [["SKU-X", 5.0, True]],
 }
 
+# development-mode stand-in identity (SCA_ENV defaults to "development")
+DEV_HEADERS = {"X-Dev-Approver": "ops@example.com:supply_chain_manager"}
+
 
 @pytest.fixture
 def isolated_env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -49,7 +52,7 @@ def test_paused_thread_appears_in_pending_and_approved_resume_clears_it(isolated
     with TestClient(app) as client:
         client.portal.call(_drive_to_pause(app, "t-router"))
 
-        resp = client.get("/approvals/pending")
+        resp = client.get("/approvals/pending", headers=DEV_HEADERS)
         assert resp.status_code == 200
         items = resp.json()
         matching = [i for i in items if i["thread_id"] == "t-router"]
@@ -64,7 +67,9 @@ def test_paused_thread_appears_in_pending_and_approved_resume_clears_it(isolated
         assert item["interrupts"], "interrupt payload shape must be returned"
         assert item["interrupts"][0]["proposed_action"] == item["proposed_action"]
 
-        resp = client.post("/approvals/t-router/resume", json={"status": "approved"})
+        resp = client.post(
+            "/approvals/t-router/resume", json={"status": "approved"}, headers=DEV_HEADERS
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["thread_id"] == "t-router"
@@ -73,7 +78,7 @@ def test_paused_thread_appears_in_pending_and_approved_resume_clears_it(isolated
         assert body["executed_actions"][-1]["status"] == "executed"
         assert body["executed_actions"][-1]["idempotency_key"]
 
-        resp = client.get("/approvals/pending")
+        resp = client.get("/approvals/pending", headers=DEV_HEADERS)
         assert resp.status_code == 200
         assert all(i["thread_id"] != "t-router" for i in resp.json())
 
@@ -83,22 +88,24 @@ def test_rejected_resume_moves_state_to_rejected_and_clears_pending(isolated_env
     with TestClient(app) as client:
         client.portal.call(_drive_to_pause(app, "t-reject"))
 
-        resp = client.get("/approvals/pending")
+        resp = client.get("/approvals/pending", headers=DEV_HEADERS)
         assert any(i["thread_id"] == "t-reject" for i in resp.json())
 
-        resp = client.post("/approvals/t-reject/resume", json={"status": "rejected"})
+        resp = client.post(
+            "/approvals/t-reject/resume", json={"status": "rejected"}, headers=DEV_HEADERS
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["approval_status"] == "rejected"
         assert body["executed_actions"][-1]["status"] == "rejected"
 
-        resp = client.get("/approvals/pending")
+        resp = client.get("/approvals/pending", headers=DEV_HEADERS)
         assert all(i["thread_id"] != "t-reject" for i in resp.json())
 
 
 def test_pending_empty_when_nothing_paused(isolated_env: Any) -> None:
     app = create_app(settings=get_settings())
     with TestClient(app) as client:
-        resp = client.get("/approvals/pending")
+        resp = client.get("/approvals/pending", headers=DEV_HEADERS)
         assert resp.status_code == 200
         assert resp.json() == []

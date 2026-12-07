@@ -5,10 +5,10 @@ from __future__ import annotations
 import inspect
 
 from sca.graphs.subgraphs import (
-    build_ingest_subgraph,
-    build_plan_subgraph,
-    build_risk_subgraph,
+    ingest_node,
     plan,
+    plan_node,
+    risk_node,
 )
 from sca.schemas.state import SCAState
 
@@ -23,11 +23,10 @@ REQUIRED_KEYS = {
 
 
 async def test_plan_appends_six_key_proposal() -> None:
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-plan", "user_context": {"tenant_id": "acme"}}
-    )
-    state = await build_risk_subgraph().ainvoke(state)
-    result = await build_plan_subgraph().ainvoke(state)
+    inp: dict = {"thread_id": "it-plan", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
+    state = {**state, **await risk_node(state)}
+    result = await plan_node(state)
     proposal = result["pending_actions"][-1]  # Phase 1 decision B: latest proposal
     assert set(proposal) == REQUIRED_KEYS
     assert proposal["action_type"] in {
@@ -54,7 +53,7 @@ async def test_plan_no_action_warranted() -> None:
             "data": [["SMALL SUPPLIER", 0.1]],
         },
     }
-    result = await build_plan_subgraph().ainvoke(state)
+    result = await plan_node(state)
     assert result.get("pending_actions", []) == []
     assert any("no action" in str(m.get("content")).lower() for m in result["messages"])
 

@@ -8,10 +8,8 @@ warranted, nothing is appended and a "no action" message is written.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
-
-from langgraph.graph import END, START, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
 from sca.guardrails.rules import check_supplier_concentration, days_of_cover, split_rows
@@ -84,10 +82,12 @@ async def plan_node(state: SCAState) -> dict[str, Any]:
     }
 
 
-def build_plan_subgraph() -> CompiledStateGraph[SCAState]:
-    """Compile the plan subgraph (single node, shares SCAState)."""
-    graph = StateGraph(SCAState)
-    graph.add_node("plan", plan_node)
-    graph.add_edge(START, "plan")
-    graph.add_edge("plan", END)
-    return graph.compile()
+def build_plan_subgraph() -> Callable[[SCAState], Awaitable[dict[str, Any]]]:
+    """Return the plan node function (Phase 6: plain node, no compiled subgraph).
+
+    Compiled single-node subgraphs sharing the parent ``SCAState`` re-applied
+    the ``operator.add`` reducers at every boundary and multiplied the
+    append-only channels; the top-level graph now registers plain node
+    functions directly.
+    """
+    return plan_node

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from sca.graphs.subgraphs import build_ingest_subgraph, build_risk_subgraph
+from sca.graphs.subgraphs import ingest_node, risk_node
 from sca.guardrails.rules import compute_risk_level
 
 
 async def test_risk_level_equals_compute_risk_level_for_fixture_signals() -> None:
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-risk", "user_context": {"tenant_id": "acme"}}
-    )
-    result = await build_risk_subgraph().ainvoke(state)
+    inp: dict = {"thread_id": "it-risk", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
+    result = await risk_node(state)
     signals = state["disruption_signals"]
     assert result["risk_level"] == compute_risk_level(signals)
     assert result["risk_level"] == "high"  # fixture severities 0.7 + 0.6 + 0.4 = 1.7

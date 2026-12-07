@@ -11,8 +11,10 @@ Note: ``SCAState.messages`` keeps its frozen Phase-0 ``operator.add`` reducer
 (blueprint §8.3); stub nodes append plain message dicts. ``add_messages`` is not
 the Phase-0 reducer — see HANDOFF.md Phase 1 / Decisions.
 
-Phase 2 wiring: the seven domain subgraphs (``sca/graphs/subgraphs/``) share
-``SCAState`` and are added directly as nodes — no wrapper state transformation.
+Phase 2 wiring: the seven domain nodes (``sca/graphs/subgraphs/``) share
+``SCAState`` and are added directly as plain node functions — Phase 6 removed
+the compiled subgraph wrappers (each boundary re-applied the S-2
+``operator.add`` reducers and multiplied append-only channels).
 
 Phase 3 routing (Flag 3 fix): the old forced-route risk leaf is DELETED. When
 ``check_safety_stock`` is True the graph now runs the FULL
@@ -50,13 +52,13 @@ from langgraph.graph.state import CompiledStateGraph
 
 from sca.config import get_settings
 from sca.graphs.subgraphs import (
-    build_ingest_subgraph,
-    build_inventory_subgraph,
-    build_logistics_subgraph,
-    build_normalize_subgraph,
-    build_plan_subgraph,
-    build_risk_subgraph,
-    build_supplier_subgraph,
+    ingest_node,
+    inventory_node,
+    logistics_node,
+    normalize_node,
+    plan_node,
+    risk_node,
+    supplier_node,
 )
 from sca.guardrails.rules import check_safety_stock
 from sca.nodes.execute import execute_node
@@ -256,23 +258,27 @@ def build_top_level_graph(
     ``plan``). ``plan -> hitl_gate``; from ``hitl_gate`` a recorded decision
     routes to ``execute`` (SI-1 side effects / rejection audit) and then
     ``responder``.
-    All subgraphs share ``SCAState`` and are added directly as nodes (no wrapper
-    state transformation). When ``checkpointer`` is provided the graph is
+    All domain nodes share ``SCAState`` and are registered as plain node
+    functions (Phase 6: no compiled subgraph wrappers — their boundaries
+    re-applied the S-2 reducers). When ``checkpointer`` is provided the graph is
     compiled with it (required for HITL interrupts to persist). ``metadata``,
     when provided, is attached to the compiled graph as ``default_metadata``
     (merge it into invocation configs via :func:`build_invocation_config`)
     so tracing backends (LangSmith) and the local callback recorder can see it.
     """
     graph = StateGraph(SCAState)
-    graph.add_node("ingest", build_ingest_subgraph())
+    # Phase 6: plain node functions registered directly (build_*_subgraph()
+    # still exports them for compatibility, but add_node is typed for the raw
+    # async functions, and compiled wrappers re-applied the S-2 reducers).
+    graph.add_node("ingest", ingest_node)
     graph.add_node("supervisor", supervisor)
     graph.add_node("safety_stock_escalation", safety_stock_escalation)
-    graph.add_node("normalize", build_normalize_subgraph())
-    graph.add_node("inventory", build_inventory_subgraph())
-    graph.add_node("supplier", build_supplier_subgraph())
-    graph.add_node("logistics", build_logistics_subgraph())
-    graph.add_node("risk", build_risk_subgraph())
-    graph.add_node("plan", build_plan_subgraph())
+    graph.add_node("normalize", normalize_node)
+    graph.add_node("inventory", inventory_node)
+    graph.add_node("supplier", supplier_node)
+    graph.add_node("logistics", logistics_node)
+    graph.add_node("risk", risk_node)
+    graph.add_node("plan", plan_node)
     graph.add_node("hitl_gate", hitl_gate_node)
     graph.add_node("execute", execute_node)
     graph.add_node("responder", responder)

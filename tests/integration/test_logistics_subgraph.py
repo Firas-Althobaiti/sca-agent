@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from sca.graphs.subgraphs import build_ingest_subgraph, build_logistics_subgraph
+from sca.graphs.subgraphs import ingest_node, logistics_node
 
 
 async def test_three_freight_quotes_aggregate_correctly() -> None:
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-logistics", "user_context": {"tenant_id": "acme"}}
-    )
+    inp: dict = {"thread_id": "it-logistics", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
     assert len(state["freight_quotes"]) == 3  # fixture: Q-1, Q-2, Q-3
 
-    result = await build_logistics_subgraph().ainvoke(state)
+    result = await logistics_node(state)
     content = result["messages"][-1]["content"]
 
     # 3 quotes; delayed = eta_variance_days >= 3.0 -> Q-1 (4.5), Q-2 (7.0) => 2 delayed
@@ -25,10 +24,9 @@ async def test_three_freight_quotes_aggregate_correctly() -> None:
 
 
 async def test_eta_variance_surfaced_in_reasoning_view() -> None:
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-logistics-view", "user_context": {"tenant_id": "acme"}}
-    )
-    result = await build_logistics_subgraph().ainvoke(state)
+    inp: dict = {"thread_id": "it-logistics-view", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
+    result = await logistics_node(state)
     view = result["reasoning_view"]
     assert view["task_type"] == "logistics"
     assert view["shipment_count"] == 3

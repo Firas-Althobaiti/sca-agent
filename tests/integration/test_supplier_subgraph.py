@@ -5,18 +5,17 @@ from __future__ import annotations
 from sca.clients import get_backend
 from sca.config import get_settings
 from sca.graphs.subgraphs import (
-    build_ingest_subgraph,
-    build_normalize_subgraph,
-    build_supplier_subgraph,
+    ingest_node,
+    normalize_node,
+    supplier_node,
 )
 from sca.guardrails.rules import check_supplier_concentration
 
 
 async def _normalized_state() -> dict:
-    state = await build_ingest_subgraph().ainvoke(
-        {"thread_id": "it-supplier", "user_context": {"tenant_id": "acme"}}
-    )
-    return await build_normalize_subgraph().ainvoke(state)
+    inp: dict = {"thread_id": "it-supplier", "user_context": {"tenant_id": "acme"}}
+    state = {**inp, **await ingest_node(inp)}
+    return {**state, **await normalize_node(state)}
 
 
 async def test_acme_055_share_flagged_by_concentration_check() -> None:
@@ -29,7 +28,7 @@ async def test_acme_055_share_flagged_by_concentration_check() -> None:
         )
         is True
     )
-    result = await build_supplier_subgraph().ainvoke(state)
+    result = await supplier_node(state)
     content = " ".join(str(m.get("content")) for m in result["messages"])
     assert "concentration VIOLATED" in content
     assert "threshold=0.4" in content
@@ -42,7 +41,7 @@ async def test_delta_metals_cn_sanctions_match_verbatim_in_messages() -> None:
     assert verdict["score"] == 0.97
 
     state = await _normalized_state()
-    result = await build_supplier_subgraph().ainvoke(state)
+    result = await supplier_node(state)
     contents = [str(m.get("content")) for m in result["messages"]]
     sanctions_lines = [c for c in contents if "SANCTIONS MATCH" in c]
     assert sanctions_lines, "positive sanctions verdict must be recorded verbatim"
