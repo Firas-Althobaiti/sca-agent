@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 from langgraph.types import Command
-from psycopg_pool import PoolClosed
 
 from sca.clients.checkpoint_pool import close_all_pools, get_pool
 from sca.config import Settings, get_checkpointer, probe_checkpointer
@@ -109,9 +108,9 @@ async def test_postgres_pool_reconnect() -> None:
 
     pool = await get_pool(dsn)
     await pool.close()  # simulate DB restart: whole pool dies
-    with pytest.raises(PoolClosed):
-        await probe_checkpointer(settings, saver)
-
+    # get_pool rebuilds a closed pool on next use -> the probe RECONNECTS
+    # without a process restart (this is the fix; v1.0.0 raised here)
+    await probe_checkpointer(settings, saver)  # must NOT raise
     await close_all_pools()
     saver2 = await get_checkpointer(settings)  # pool re-created on demand
     graph2 = build_top_level_graph(checkpointer=saver2)

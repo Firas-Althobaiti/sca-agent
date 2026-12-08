@@ -124,8 +124,9 @@ async def probe_checkpointer(settings: Settings, saver: BaseCheckpointSaver[Any]
     """Run ``SELECT 1`` through the saver's connection; raise on failure.
 
     Used by ``/health`` (2s timeout there). Postgres probes go through the
-    shared pool with OperationalError retry; sqlite probes the saver's single
-    aiosqlite connection directly.
+    shared pool with OperationalError retry — and the pool is REBUILT if it
+    was closed (DB restart), so the probe reconnects instead of failing.
+    sqlite probes the saver's single aiosqlite connection directly.
     """
     if settings.sca_checkpointer == "postgres":
         from sca.clients.checkpoint_pool import get_pool, run_with_retry
