@@ -32,12 +32,18 @@ worker:
       memory: 512Mi
 
 autoscaling:
-  enabled: true
+  # Autoscaling DISABLED in v1.0.1: pending_runs_total is not yet emitted by
+  # the app (no emitter in sca/), so a queue-depth HPA would never trigger.
+  # The worker queue lands in v1.1.0, which will re-enable this and emit the
+  # metric. Until then scale workers manually: kubectl scale deployment
+  # <release>-worker --replicas=N
+  enabled: false
   minReplicas: 2
   maxReplicas: 10
-  # CRITICAL: the HPA targets pending_runs_total, NOT CPU — LLM calls are
-  # I/O-bound, so CPU stays low under load and a CPU-based HPA never triggers
-  # when needed. Do not add a CPU or memory metric to templates/hpa.yaml.
+  # When re-enabled in v1.1.0, the HPA targets pending_runs_total, NOT CPU —
+  # LLM calls are I/O-bound, so CPU stays low under load and a CPU-based HPA
+  # never triggers when needed. Do not add a CPU or memory metric to
+  # templates/hpa.yaml.
   targetMetric: pending_runs_total
   targetAverageValue: "5"
 

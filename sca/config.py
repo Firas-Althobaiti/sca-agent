@@ -17,7 +17,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
 
-__all__ = ["Settings", "get_checkpointer", "get_settings"]
+__all__ = ["Settings", "get_checkpointer", "get_settings", "probe_checkpointer"]
 
 
 class Settings(BaseSettings):
@@ -84,12 +84,16 @@ async def get_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
     ``ainvoke``. The in-memory saver is intentionally NOT offered here — it is
     allowed only inside ``tests/``.
 
-    Both branches call ``await saver.setup()`` so the checkpoint tables exist
-    before the first ``ainvoke``. ``setup()`` is idempotent (``CREATE TABLE IF
-    NOT EXISTS``), so calling this factory on every graph build is safe.
-
     - ``sqlite`` (default) -> ``AsyncSqliteSaver`` at ``SCA_CHECKPOINT_SQLITE_PATH``
-    - ``postgres`` -> ``AsyncPostgresSaver`` over ``DATABASE_URL``
+      (single connection; health-probed via :func:`probe_checkpointer`).
+    - ``postgres`` -> ``AsyncPostgresSaver`` over the SHARED process-wide
+      ``AsyncConnectionPool`` from :mod:`sca.clients.checkpoint_pool`
+      (min 2 / max 10). The pool re-opens broken connections on checkout, so a
+      DB restart is survived without a process restart (Phase 6 pilot blocker).
+
+    ``setup()`` is idempotent (``CREATE TABLE IF NOT EXISTS``) and runs through
+    :func:`sca.clients.checkpoint_pool.run_with_retry`, so a transient
+    ``OperationalError`` during startup is retried with backoff.
     """
     if settings.sca_checkpointer == "sqlite":
         import aiosqlite
@@ -102,19 +106,42 @@ async def get_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
         return cast("BaseCheckpointSaver[Any]", sqlite_saver)
 
     if settings.sca_checkpointer == "postgres":
-        import psycopg
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-        from psycopg.rows import dict_row
+
+        from sca.clients.checkpoint_pool import get_pool, run_with_retry
 
         if not settings.database_url:
             raise ValueError("SCA_CHECKPOINTER=postgres requires DATABASE_URL to be set")
-        pg_conn = await psycopg.AsyncConnection.connect(
-            settings.database_url,
-            autocommit=True,
-            row_factory=dict_row,
-        )
-        pg_saver = AsyncPostgresSaver(pg_conn)
-        await pg_saver.setup()
+        pool = await get_pool(settings.database_url)
+        pg_saver = AsyncPostgresSaver(pool)
+        await run_with_retry(pg_saver.setup)
         return cast("BaseCheckpointSaver[Any]", pg_saver)
 
     raise ValueError(f"unknown sca_checkpointer: {settings.sca_checkpointer!r}")
+
+
+async def probe_checkpointer(settings: Settings, saver: BaseCheckpointSaver[Any]) -> None:
+    """Run ``SELECT 1`` through the saver's connection; raise on failure.
+
+    Used by ``/health`` (2s timeout there). Postgres probes go through the
+    shared pool with OperationalError retry; sqlite probes the saver's single
+    aiosqlite connection directly.
+    """
+    if settings.sca_checkpointer == "postgres":
+        from sca.clients.checkpoint_pool import get_pool, run_with_retry
+
+        if not settings.database_url:
+            raise ValueError("SCA_CHECKPOINTER=postgres requires DATABASE_URL to be set")
+        pool = await get_pool(settings.database_url)
+
+        async def _select1() -> None:
+            async with pool.connection() as conn:
+                await conn.execute("SELECT 1")
+
+        await run_with_retry(_select1)
+        return
+
+    conn = getattr(saver, "conn", None)
+    if conn is None:
+        raise RuntimeError("checkpointer has no .conn to probe")
+    await conn.execute("SELECT 1")
