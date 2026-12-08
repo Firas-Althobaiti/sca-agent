@@ -101,7 +101,9 @@ class PostgresIdempotencyStore:
             ).fetchone()
         if row is None:
             return None
-        loaded: Any = json.loads(row[0])
+        # pool connections use dict_row; accept tuple rows too
+        raw: Any = row["result"] if isinstance(row, dict) else row[0]
+        loaded: Any = json.loads(raw)
         return loaded if isinstance(loaded, dict) else None
 
     def put(self, key: str, result: dict[str, Any]) -> None:

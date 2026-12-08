@@ -35,7 +35,10 @@ __all__ = ["close_all_pools", "get_pool", "get_sync_pool", "run_with_retry"]
 
 T = TypeVar("T")
 
-_async_pools: dict[str, AsyncConnectionPool[Any]] = {}
+# Async pools are bound to the event loop they were opened on, so they are
+# keyed by (dsn, loop): production has one loop -> one pool; tests (one loop
+# per test) get a fresh pool per loop instead of "Event loop is closed".
+_async_pools: dict[tuple[str, asyncio.AbstractEventLoop], AsyncConnectionPool[Any]] = {}
 _sync_pools: dict[str, ConnectionPool[Any]] = {}
 
 # autocommit + dict rows: the LangGraph saver expects named-row access.
@@ -43,14 +46,19 @@ _POOL_KWARGS: dict[str, Any] = {"autocommit": True, "row_factory": dict_row}
 
 
 async def get_pool(dsn: str) -> AsyncConnectionPool[Any]:
-    """Return the shared async pool for ``dsn``; (re)open it on first use."""
-    pool: AsyncConnectionPool[Any] | None = _async_pools.get(dsn)
+    """Return the shared async pool for ``dsn`` on the CURRENT event loop."""
+    loop = asyncio.get_running_loop()
+    # purge pools belonging to dead loops
+    for key in [k for k, p in _async_pools.items() if k[1].is_closed()]:
+        _async_pools.pop(key, None)
+    key = (dsn, loop)
+    pool: AsyncConnectionPool[Any] | None = _async_pools.get(key)
     if pool is None or pool.closed:
         pool = AsyncConnectionPool(
             conninfo=dsn, min_size=2, max_size=10, open=False, kwargs=_POOL_KWARGS
         )
         await pool.open(wait=True)
-        _async_pools[dsn] = pool
+        _async_pools[key] = pool
     return pool
 
 
