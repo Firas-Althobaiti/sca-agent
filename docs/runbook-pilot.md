@@ -102,3 +102,20 @@ action's `required_role` matches the caller's role, and
 `POST /approvals/{thread_id}/resume` returns **403** on a role mismatch.
 `decided_by` on the executed action is stamped from the **token identity**
 (`sub` / dev-header email) — never from the request body or `user_context`.
+
+## 7. Scaling
+
+**Workers do NOT autoscale in v1.0.1.** The Helm chart ships an HPA template
+(`templates/hpa.yaml`) but `autoscaling.enabled: false` by default:
+`pending_runs_total` is not yet emitted by the app, so a queue-depth HPA
+would never trigger. Scale manually only:
+
+```bash
+kubectl scale deployment <release>-worker --replicas=N
+```
+
+Expect **no HPA object** in the cluster (`kubectl get hpa` shows nothing for
+this release). The durable worker queue + real `pending_runs_total` emitter +
+re-enabled HPA land in **v1.1.0**. `/health` reports DB connectivity
+(`"db": "up"` / `"db": "down"`, HTTP 503 when degraded) so the readiness probe
+fails when Postgres is unreachable.

@@ -80,32 +80,34 @@ class SqliteIdempotencyStore:
 
 
 class PostgresIdempotencyStore:
-    """Postgres-backed idempotency store (``SCA_CHECKPOINTER=postgres``)."""
+    """Postgres-backed idempotency store (``SCA_CHECKPOINTER=postgres``).
+
+    Uses the process-wide shared sync pool from
+    :mod:`sca.clients.checkpoint_pool` — no per-operation connect (Phase 6
+    pilot blocker fix; v1.0.0 opened a fresh connection per get/put).
+    """
 
     def __init__(self, dsn: str) -> None:
-        import psycopg
+        from sca.clients.checkpoint_pool import get_sync_pool
 
-        self._psycopg = psycopg
-        self._dsn = dsn
-        self._lock = threading.Lock()
-        with self._connect() as conn:
+        self._pool = get_sync_pool(dsn)
+        with self._pool.connection() as conn:
             conn.execute(_SCHEMA)
 
-    def _connect(self) -> Any:
-        return self._psycopg.connect(self._dsn, autocommit=True)
-
     def get(self, key: str) -> dict[str, Any] | None:
-        with self._lock, self._connect() as conn:
+        with self._pool.connection() as conn:
             row = conn.execute(
                 "SELECT result FROM idempotency_keys WHERE key = %s", (key,)
             ).fetchone()
         if row is None:
             return None
-        loaded: Any = json.loads(row[0])
+        # pool connections use dict_row; accept tuple rows too
+        raw: Any = row["result"] if isinstance(row, dict) else row[0]
+        loaded: Any = json.loads(raw)
         return loaded if isinstance(loaded, dict) else None
 
     def put(self, key: str, result: dict[str, Any]) -> None:
-        with self._lock, self._connect() as conn:
+        with self._pool.connection() as conn:
             conn.execute(
                 "INSERT INTO idempotency_keys (key, result, created_at) VALUES (%s, %s, %s)"
                 " ON CONFLICT (key) DO NOTHING",

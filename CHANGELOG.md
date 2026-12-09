@@ -30,6 +30,23 @@ not by the feature phase.
   builder stage now installs pinned dependencies via `uv sync --frozen`.
   The CI `docker` job builds the image and smoke-tests `/health` on every
   push.
+- **Checkpointer / idempotency pooling + reconnect** — Postgres now uses a
+  process-wide shared pool (`sca/clients/checkpoint_pool.py`:
+  `AsyncConnectionPool` min 2 / max 10 for the checkpointer, shared sync pool
+  for the idempotency store — no more per-op connects). The pool re-opens
+  broken connections on checkout, so a DB restart is survived without a
+  process restart; transient `psycopg.OperationalError` is retried with
+  exponential backoff (3 tries, 100ms→2s). Regression:
+  `tests/integration/test_checkpointer_reconnect.py`.
+- **`/health` probes DB connectivity** — runs `SELECT 1` through the saver
+  (2s timeout) and reports `"db": "up"` / `"db": "down"`; HTTP 503 with
+  `"status": "degraded"` when the DB is unreachable.
+- **HPA disabled by default** — `autoscaling.enabled: false` in the Helm
+  values: `pending_runs_total` is not yet emitted by the app, so a
+  queue-depth HPA would never trigger. The worker queue, the real metric
+  emitter, and re-enabling the HPA land in v1.1.0; until then scale workers
+  manually (`kubectl scale`). The HPA template stays, gated by
+  `autoscaling.enabled`.
 
 ### Tests
 

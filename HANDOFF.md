@@ -727,3 +727,49 @@ grep equivalents — PowerShell is not the shell here)
 - Phase 2 latent reducer accumulation (append-only channels re-applied at
   subgraph boundaries in full pipeline runs) remains documented and out of
   scope.
+
+## Phase 6 — Pilot blockers 2 (fix/pilot-blockers-2, on top of Phase 5 / PR #17)
+
+### Step 0 verification (verbatim results)
+
+- **Probe D (checkpointer death)**: after `await saver.conn.close()`,
+  `aget_tuple` raised `ValueError: no active connection` — confirmed NO
+  reconnect in v1.0.0.
+- **Probe E (HPA metric)**: `grep -r "pending_runs_total" sca/ .github/`
+  returns NOTHING — no emitter in code; references exist only in the Helm
+  chart and docs.
+
+### Step 1 — Checkpointer lifecycle (fixed)
+
+- New `sca/clients/checkpoint_pool.py`: module-level pools keyed by
+  `DATABASE_URL` — shared `AsyncConnectionPool` (min 2 / max 10) for
+  `AsyncPostgresSaver`, shared sync `ConnectionPool` for
+  `PostgresIdempotencyStore` (no per-op connect). Pool re-opens broken
+  connections on checkout; closed pools are rebuilt by `get_pool`.
+- `run_with_retry`: `psycopg.OperationalError` retried 3x, 100ms→2s backoff;
+  used by saver `setup()` and the health probe.
+- `/health` runs `SELECT 1` through the saver (2s timeout) and reports
+  `db: up` / `db: down` (HTTP 503, `status: degraded`, when down).
+- `psycopg-pool>=3.3,<4` pinned in the `postgres` extra; `uv.lock` refreshed.
+- Test: `tests/integration/test_checkpointer_reconnect.py` (sqlite close +
+  reopen same file, fresh-file clean start, Postgres pool close + rebuild —
+  the Postgres case runs in CI where `DATABASE_URL` is set).
+
+### Step 2 — HPA (Option A chosen: disable)
+
+- `autoscaling.enabled: false` in `k8s/helm/sca-agent/values.yaml` with a
+  comment; `templates/hpa.yaml` stays, gated by `if .Values.autoscaling.enabled`.
+- `docs/runbook-pilot.md` §7 "Scaling": no autoscale in v1.0.1, manual
+  `kubectl scale` only, no HPA object expected.
+- **Option B (wire a real `pending_runs_total` emitter + worker queue) is
+  v1.1.0 scope** — the app has no worker queue today, so there is nothing to
+  measure.
+
+### Known limitations carried to 1.1.0 (updated)
+
+- Gold dual-review (README rule 5) deferred.
+- Postgres checkpointer/reconnect tests are CI-only (skipped locally without
+  `DATABASE_URL`).
+- Worker queue + queue-depth HPA (`pending_runs_total` emitter) — v1.1.0.
+- Docker build not exercisable on the Windows dev container; CI `docker` job
+  is the verification path.
