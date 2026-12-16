@@ -61,8 +61,12 @@ screening).
   - `python scripts/screenshot_pipeline.py` → `signals: 3`, `risk_level: critical`, `pending_actions: 1` (`switch_supplier`, confidence 0.95)
 
 - **Execution Screenshots (لقطات الشاشة):**
+![eval](sca-agent/eval.png)
+![pytest](sca-agent/pytest.png)
+![demo](sca-agent/demo.png)
+![health](sca-agent/health.png)
+![pipeline](sca-agent/pipeline.png)
 
- 
 
 ---
 
