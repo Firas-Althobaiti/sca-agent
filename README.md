@@ -5,7 +5,7 @@
 | Field | Information |
 |---|---|
 | **Student Name** | فراس الثبيتي |
-| **Student ID** | [رقمك الجامعي] |
+| **Student ID** | [44600786] |
 | **Project Title** | Supply Chain Agent — LangGraph-based HITL system |
 | **Python File Name** | `sca/graphs/top_level.py` (main entry) |
 | **Source / Reference** | Original — https://github.com/Firas-Althobaiti/sca-agent |
